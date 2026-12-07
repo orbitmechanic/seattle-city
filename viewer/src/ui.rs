@@ -164,7 +164,7 @@ pub fn spawn_ui(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((
                 StatusText,
-                Text::new("MANHATTAN"),
+                Text::new("SEATTLE"),
                 TextFont {
                     font_size: FontSize::Px(17.0),
                     ..default()
@@ -359,7 +359,7 @@ pub fn update_status(
     let pos = transform.translation;
     let cull = fog_cull_distance(env.fog_visibility);
     text.0 = format!(
-        "MANHATTAN  -  {}\n\
+        "SEATTLE  -  {}\n\
          {}   {}\n\
          Sun   alt {:+.1} deg   az {:05.1}\n\
          Moon  alt {:+.1} deg   az {:05.1}   {} {:.0}%\n\
