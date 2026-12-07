@@ -4361,25 +4361,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "manhattan-viewer"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "bevy_brp_extras",
- "console_error_panic_hook",
- "destructibles-bevy",
- "destructibles-core",
- "image",
- "js-sys",
- "serde",
- "serde_json",
- "toml 0.8.23",
- "wasm-bindgen",
- "web-sys",
- "web-time",
-]
-
-[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5874,6 +5855,25 @@ dependencies = [
  "memmap2",
  "smithay-client-toolkit 0.19.2",
  "tiny-skia",
+]
+
+[[package]]
+name = "seattle-viewer"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_brp_extras",
+ "console_error_panic_hook",
+ "destructibles-bevy",
+ "destructibles-core",
+ "image",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
