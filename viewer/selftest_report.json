@@ -1,0 +1,62 @@
+{
+  "camera": {
+    "moved_units": 65.00,
+    "clamped_y": 3.00,
+    "floor": 3.00,
+    "clamp_ok": true
+  },
+  "clock": {
+    "noon_sun_alt_deg": 72.67,
+    "night_sun_alt_deg": -20.20,
+    "noon_mode": "day",
+    "night_mode": "night",
+    "hour_wrap_date": "Date { year: 2026, month: 6, day: 22 }",
+    "hour_wrap_hour": 0
+  },
+  "moon": {
+    "alt_deg": -31.14,
+    "az_deg": 70.20,
+    "illumination": 0.515
+  },
+  "blocks": {
+    "total": 1242,
+    "building_blocks": 1223,
+    "park_blocks": 19,
+    "noon_targets": 0,
+    "night_targets": 1242,
+    "flicker_blocks": 663,
+    "fade_blocks": 579,
+    "twilight_span_minutes": 45.0
+  },
+  "render": {
+    "visibility_range_entities": 3861,
+    "fog_cull_m": 3640,
+    "fog_visibility_km": 3.5,
+    "dof_active": true,
+    "materials_ready": true
+  },
+  "stationing": {
+    "imagery_lines": 2041,
+    "front_lines": 2460,
+    "completed_lines": 1814,
+    "imagery_camera_coordinates": 0,
+    "front_camera_coordinates": 0,
+    "completed_camera_coordinates": 8,
+    "plan_curves": 11774,
+    "ticks": 38389
+  },
+  "collision": {
+    "grid_solid": true,
+    "resolved_free": true
+  },
+  "assertions": {
+    "camera_moves": true,
+    "camera_above_ground": true,
+    "noon_is_day": true,
+    "night_is_night": true,
+    "hour_wrap_ok": true,
+    "collision_ok": true,
+    "fog_cull_ok": true,
+    "stationing_ok": true
+  }
+}

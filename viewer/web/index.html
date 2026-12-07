@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seattle — overcast city with the Space Needle</title>
+  <meta name="description" content="Fly through Seattle: overcast light, rain, street lamps, a glowing night dome and the CAD Space Needle. A walking-pace web demo of the native viewer.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Seattle — overcast city with the Space Needle">
+  <meta property="og:description" content="A real-time Seattle diorama built with Rust and Bevy.">
+  <meta name="theme-color" content="#05070b">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="loading" class="loading">
+    <div class="loader-card">
+      <p class="eyebrow">Gallifrey Station / Cinematic Universes</p>
+      <h1>Seattle</h1>
+      <p class="sub">An overcast Seattle with rain, umbrellas, street lamps, the city-glow dome and the CAD Space Needle. Stylized surfaces on web; photographic on native.</p>
+      <div class="bar"><span></span></div>
+      <p class="status">Loading the city (geometry and terrain embedded in the build)…</p>
+      <p class="note">First load: ~16 MB compressed wasm (51 MB raw) + ~14 MB compressed city pack; textures and sounds stream after the first frame. Walking-pace demo — the native build is for full-speed flight. Desktop with mouse and keyboard recommended.</p>
+      <a class="back" href="https://orbitmechanic.github.io/">← Gallifrey Station</a>
+    </div>
+  </div>
+
+  <canvas id="seattle-canvas" width="1440" height="900" tabindex="0" aria-label="Seattle 3D city viewer"></canvas>
+
+  <script>
+  (() => {
+    const Native = window.AudioContext || window.webkitAudioContext;
+    if (!Native) return;
+    const contexts = [];
+    function Wrapped(...args) {
+      const ctx = new Native(...args);
+      contexts.push(ctx);
+      return ctx;
+    }
+    Wrapped.prototype = Native.prototype;
+    window.AudioContext = Wrapped;
+    if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
+    window.__manhattanAudioContexts = contexts;
+    const resume = () => contexts.forEach((ctx) => {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    });
+    ['pointerdown', 'keydown', 'touchstart'].forEach((event) => {
+      window.addEventListener(event, resume, { capture: true, passive: true });
+    });
+    const stop = () => contexts.forEach((ctx) => {
+      try { ctx.close(); } catch (_) {}
+    });
+    window.addEventListener('pagehide', stop);
+    window.addEventListener('beforeunload', stop);
+  })();
+  </script>
+
+  <script type="module">
+    // Chrome keeps only the top 10 frames of an Error stack. The wasm panic
+    // hook reports through console_error_panic_hook (which builds a JS Error),
+    // so a 10-frame limit hides the application frame behind the five hook
+    // frames. Raise it before the wasm module is instantiated.
+    Error.stackTraceLimit = 100;
+
+    import init from './seattle.js';
+
+    const canvas = document.getElementById('seattle-canvas');
+    const loading = document.getElementById('loading');
+    const status = loading.querySelector('.status');
+    const bar = loading.querySelector('.bar span');
+
+    // The city pack is FETCHED, not embedded: the wasm carries no map data.
+    // Everything is in memory before init() runs, so the boot stays atomic.
+    const ASSETS = [
+      'assets/datasets/seattle.citypack',
+      'assets/datasets/seattle_trees.bin',
+      'assets/terrain/seattle_dem_30m.bin',
+      'assets/terrain/seattle_water_mask.bin',
+      'assets/terrain/seattle_water.bin',
+      'datasets/seattle/s2_report.json',
+      'assets/styles/seattle_pack.json',
+      'assets/styles/seattle_districts.json',
+      'assets/styles/seattle_governance.json',
+      'assets/horizon/seattle_profiles.bin',
+    ];
+
+    function fail(what, detail) {
+      // Narrate the failure on the card: the player must never have to read
+      // raw console archaeology to learn which file the host is missing.
+      status.textContent = `Failed: ${what}${detail ? ' — ' + detail : ''}`;
+      loading.classList.add('error');
+      console.error('[seattle] ' + what, detail || '');
+    }
+
+    async function preload() {
+      window.__seattleAssets = {};
+      let done = 0;
+      let total = 0;
+      const sizes = await Promise.all(ASSETS.map(async (path) => {
+        const head = await fetch(path, { method: 'HEAD' });
+        if (!head.ok) {
+          fail(`missing asset (${head.status})`, path);
+          throw new Error(`${path} ${head.status}`);
+        }
+        return Number(head.headers.get('content-length') || 0);
+      }));
+      total = sizes.reduce((a, b) => a + b, 0) || 1;
+      for (let i = 0; i < ASSETS.length; i++) {
+        const response = await fetch(ASSETS[i]);
+        if (!response.ok) {
+          fail(`missing asset (${response.status})`, ASSETS[i]);
+          throw new Error(`${ASSETS[i]} ${response.status}`);
+        }
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        window.__seattleAssets[ASSETS[i]] = bytes;
+        done += bytes.length;
+        const pct = Math.min(100, Math.round((done / total) * 100));
+        if (bar) bar.style.width = pct + '%';
+        status.textContent = `Loading the city — ${(done / 1048576).toFixed(1)} of ${(total / 1048576).toFixed(1)} MB`;
+      }
+      status.textContent = 'Starting the city…';
+    }
+
+    function focusCanvas() {
+      canvas.focus({ preventScroll: true });
+      requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' }));
+    }
+
+    preload().then(() => init()).catch((error) => {
+      if (!loading.classList.contains('error')) fail('the city did not start', String(error));
+    }).then(() => {
+      focusCanvas();
+      const observer = new MutationObserver(() => {
+        if (loading.classList.contains('hidden')) {
+          focusCanvas();
+          observer.disconnect();
+        }
+      });
+      observer.observe(loading, { attributes: true, attributeFilter: ['class'] });
+    }).catch((error) => {
+      console.error(error);
+      loading.querySelector('.status').textContent =
+        'The city failed to load. Try a desktop browser with WebGL2 enabled.';
+      loading.classList.add('error');
+    });
+  </script>
+</body>
+</html>
