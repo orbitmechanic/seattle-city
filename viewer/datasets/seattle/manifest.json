@@ -12,7 +12,9 @@
     "seattle_zoning": 3465,
     "tacoma_buildings_2024": 91000,
     "water_areas": 432,
-    "seattle_trees": 374849
+    "seattle_trees": 374849,
+    "seattle_canopy_tiles": 17292,
+    "seattle_canopy_columns": 319933
   },
   "generated_utc": "2026-11-21T05:13:03Z",
   "raw": {
@@ -490,6 +492,16 @@
       "sha256": "b2a514289e3b53eb4dd505483476251aeca51c2934d2d806b70d9f4316203948",
       "trees": 374849,
       "keyed_by": "CityPack node index (neighborhood level)"
+    },
+    "canopy": {
+      "path": "assets/datasets/seattle_canopy.bin",
+      "report": "datasets/seattle/canopy_report.json",
+      "sha256": "07ee1b37f18a2924e57125abd63564df059807783f6df32c858e47fca297701a",
+      "tiles": 17292,
+      "columns": 319933,
+      "tile_m": 140.0,
+      "cols": 16,
+      "keyed_by": "world tile (140 m) / 16x16 column grid, precomputed from seattle_trees.bin"
     }
   }
 }

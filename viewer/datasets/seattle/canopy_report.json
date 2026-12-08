@@ -1,0 +1,73 @@
+{
+  "generated_utc": "2026-12-08T22:41:25Z",
+  "input": {
+    "path": "assets/datasets/seattle_trees.bin",
+    "sha256": "b2a514289e3b53eb4dd505483476251aeca51c2934d2d806b70d9f4316203948",
+    "bytes": 3757316,
+    "trees": 374849,
+    "nodes": 1101,
+    "nonempty_nodes": 1093
+  },
+  "pack": {
+    "path": "assets/datasets/seattle.citypack",
+    "sha256": "9a589cd4f5af5181f9fd89ca67f2ce0b43b19f48ad9be4a0ad7a4430d19e251e",
+    "nodes": 1101
+  },
+  "output": {
+    "path": "assets/datasets/seattle_canopy.bin",
+    "sha256": "07ee1b37f18a2924e57125abd63564df059807783f6df32c858e47fca297701a",
+    "bytes": 1876361,
+    "magic": "CANO",
+    "version": 1,
+    "header_bytes": 24,
+    "tile_bytes": 16,
+    "column_bytes": 5,
+    "tiles": 17292,
+    "columns": 319933
+  },
+  "grid": {
+    "tile_m": 140.0,
+    "tile_cm": 14000,
+    "cols": 16,
+    "cell_m": 8.75,
+    "cell_cm": 875
+  },
+  "aggregation": {
+    "records": 374849,
+    "skipped": 0,
+    "columns": 319933,
+    "compression": 0.8535,
+    "tie_rule": "strictly taller replaces; ties keep the first record in dataset order",
+    "species_rule": "hash01_pos(z,x) < 0.85 -> fir 60% / cedar 40%; else record species (>=2)"
+  },
+  "species": {
+    "douglas_fir": 163238,
+    "western_red_cedar": 109076,
+    "bigleaf_maple": 27347,
+    "pacific_madrone": 3489,
+    "cherry": 9814,
+    "london_plane": 6969,
+    "conifer_pct": 85.12
+  },
+  "heights_cm": {
+    "min": 350,
+    "p50": 2163,
+    "p95": 4180,
+    "max": 4499
+  },
+  "tiles": {
+    "count": 17292,
+    "columns_min": 1,
+    "columns_max": 216,
+    "columns_mean": 18.502,
+    "occupancy_histogram": {
+      "1-8": 6223,
+      "9-16": 3999,
+      "17-32": 4231,
+      "33-64": 2347,
+      "65-128": 452,
+      "129-256": 40
+    }
+  },
+  "seconds": 7.22
+}
