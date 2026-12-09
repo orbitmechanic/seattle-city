@@ -26,6 +26,7 @@ use crate::citypack::STREAM_WORLD_OFFSET;
 use crate::clock::SimClock;
 use crate::geology::Geology;
 use crate::tree_canopy::TreeCanopy;
+use crate::tree_debug::{DebugMode, DebugView};
 use crate::trees::Trees;
 use crate::weather::{Weather, WeatherKind};
 
@@ -51,6 +52,16 @@ const BALLARD_AERIAL: Pose = Pose {
     z: -6945.0,
     eye: 600.0,
     look: [-3900.0, -100.0, -6000.0],
+};
+
+/// The exact pose of the committed C1 perf table (eye 210, overcast). The C2
+/// debug-OFF guard must be measured here, not at the newer capture pose.
+const BALLARD_TABLE: Pose = Pose {
+    label: "ballard_table",
+    x: -3658.0,
+    z: -6945.0,
+    eye: 210.0,
+    look: [-4200.0, 25.0, -6300.0],
 };
 
 const BEACON_NIGHT: Pose = Pose {
@@ -102,6 +113,11 @@ enum Action {
     Recover {
         max: f32,
     },
+    Debug(DebugMode),
+    Stress {
+        secs: f32,
+        cycle: bool,
+    },
     ForceWindow,
     Finish,
 }
@@ -111,6 +127,7 @@ enum Mode {
     Table,
     Dash,
     Captures,
+    Debug,
 }
 
 impl Mode {
@@ -119,6 +136,7 @@ impl Mode {
             "table" => Some(Self::Table),
             "dash" => Some(Self::Dash),
             "captures" => Some(Self::Captures),
+            "debug" => Some(Self::Debug),
             _ => None,
         }
     }
@@ -128,6 +146,7 @@ impl Mode {
             Self::Table => "canopy_perf_table.json",
             Self::Dash => "canopy_perf_dash.json",
             Self::Captures => "canopy_captures.json",
+            Self::Debug => "canopy_debug_perf.json",
         }
     }
 }
@@ -152,6 +171,9 @@ struct Gauntlet {
     recovery_s: f32,
     recovery_armed: bool,
     window_forced: bool,
+    stress_mode_timer: f32,
+    stress_min: usize,
+    stress_changes: u32,
 }
 
 pub struct CanopyGauntletPlugin;
@@ -256,6 +278,72 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(CAPTURE_WAIT),
             Action::Finish,
         ],
+        Mode::Debug => vec![
+            Action::Pose(BALLARD_TABLE),
+            Action::Clock(12.0 * 60.0),
+            Action::Canopy(true),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Measure {
+                name: "debug_off",
+                secs: MEASURE_SECS,
+            },
+            Action::Debug(DebugMode::Ring),
+            Action::Wait(0.8),
+            Action::Measure {
+                name: "v0",
+                secs: MEASURE_SECS,
+            },
+            Action::Debug(DebugMode::Stream),
+            Action::Wait(0.5),
+            Action::Measure {
+                name: "v1",
+                secs: MEASURE_SECS,
+            },
+            Action::Debug(DebugMode::Lod),
+            Action::Wait(0.5),
+            Action::Measure {
+                name: "v2",
+                secs: MEASURE_SECS,
+            },
+            Action::Stress {
+                secs: 12.0,
+                cycle: false,
+            },
+            Action::Stress {
+                secs: 12.0,
+                cycle: true,
+            },
+            Action::Debug(DebugMode::Off),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Weather(WeatherKind::Clear),
+            Action::Clock(12.0 * 60.0),
+            Action::Pose(BALLARD_AERIAL),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Debug(DebugMode::Ring),
+            Action::Wait(1.0),
+            Action::Capture("dbg_v0_ring_heatmap.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(BALLARD_LOD),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Debug(DebugMode::Stream),
+            Action::Wait(0.6),
+            Action::Capture("dbg_v1_tile_stream.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Debug(DebugMode::Lod),
+            Action::Wait(0.6),
+            Action::Capture("dbg_v2_lod_codes.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(SEAM_DUSK),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Clear),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Debug(DebugMode::Stream),
+            Action::Wait(0.6),
+            Action::Capture("dbg_seam_annulus.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Finish,
+        ],
     };
     info!("CANOPY_GAUNTLET: mode {raw}, {} actions", actions.len());
     commands.insert_resource(Gauntlet {
@@ -277,6 +365,9 @@ fn gauntlet_setup(mut commands: Commands) {
         recovery_s: 0.0,
         recovery_armed: false,
         window_forced: false,
+        stress_mode_timer: 0.0,
+        stress_min: usize::MAX,
+        stress_changes: 0,
     });
 }
 
@@ -378,6 +469,7 @@ fn gauntlet_step(world: &mut World) {
         | Action::Canopy(_)
         | Action::Footprint(_)
         | Action::Weather(_)
+        | Action::Debug(_)
         | Action::ForceWindow => {
             advance(&mut state);
         }
@@ -501,6 +593,48 @@ fn gauntlet_step(world: &mut World) {
                 advance(&mut state);
             }
         }
+        Action::Stress { secs, cycle } => {
+            state.pos.x += DASH_SPEED * dt;
+            stage_pose(world, state.pos, Some(400.0));
+            if cycle {
+                state.stress_mode_timer += dt;
+                if state.stress_mode_timer >= 2.0 {
+                    state.stress_mode_timer = 0.0;
+                    state.stress_changes += 1;
+                    if let Some(mut view) = world.get_resource_mut::<DebugView>() {
+                        view.mode = view.mode.next();
+                    }
+                }
+            }
+            let (columns, _tiles) = live_counts(world);
+            state.stress_min = state.stress_min.min(columns);
+            state.samples.push(frame_ms);
+            if state.elapsed >= secs {
+                let (avg_fps, p50, p99) = summary(&state.samples);
+                let max_ms = state.samples.iter().copied().fold(0.0, f32::max);
+                let name = if cycle { "stress_debug" } else { "stress_off" };
+                state.results.insert(
+                    name.to_string(),
+                    json!({
+                        "avg_fps": round1(avg_fps),
+                        "p50_ms": round2(p50),
+                        "p99_ms": round2(p99),
+                        "max_ms": round2(max_ms),
+                        "min_columns": if state.stress_min == usize::MAX { 0 } else { state.stress_min },
+                        "mode_changes": state.stress_changes,
+                        "samples": state.samples.len(),
+                    }),
+                );
+                info!(
+                    "CANOPY GAUNTLET: {name} avg {avg_fps:.1} fps p50 {p50:.1} p99 {p99:.1} max {max_ms:.1} ms modes {}",
+                    state.stress_changes
+                );
+                if let Some(mut view) = world.get_resource_mut::<DebugView>() {
+                    view.mode = DebugMode::Off;
+                }
+                advance(&mut state);
+            }
+        }
         Action::Finish => finish(world, &mut state),
     }
 
@@ -572,6 +706,21 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
                 .as_array_mut()
             {
                 list.push(json!(name));
+            }
+        }
+        Action::Debug(kind) => {
+            if let Some(mut view) = world.get_resource_mut::<DebugView>() {
+                view.mode = kind;
+            }
+        }
+        Action::Stress { .. } => {
+            state.pos = BALLARD_AERIAL;
+            state.samples.clear();
+            state.stress_mode_timer = 0.0;
+            state.stress_min = usize::MAX;
+            state.stress_changes = 1;
+            if let Some(mut view) = world.get_resource_mut::<DebugView>() {
+                view.mode = DebugMode::Off;
             }
         }
         Action::ForceWindow => {
@@ -658,6 +807,7 @@ fn finish(world: &mut World, state: &mut Gauntlet) {
             Mode::Table => "table",
             Mode::Dash => "dash",
             Mode::Captures => "captures",
+            Mode::Debug => "debug",
         }),
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

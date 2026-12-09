@@ -1,0 +1,60 @@
+{
+  "captures": [
+    "dbg_v0_ring_heatmap.png",
+    "dbg_v1_tile_stream.png",
+    "dbg_v2_lod_codes.png",
+    "dbg_seam_annulus.png"
+  ],
+  "debug_off": {
+    "avg_fps": 22.200000762939453,
+    "columns": 23981,
+    "p50_ms": 45.34000015258789,
+    "p99_ms": 59.18000030517578,
+    "samples": 111,
+    "tiles": 832
+  },
+  "finished": true,
+  "mode": "debug",
+  "stress_debug": {
+    "avg_fps": 16.5,
+    "max_ms": 108.08999633789062,
+    "min_columns": 6159,
+    "mode_changes": 6,
+    "p50_ms": 54.95000076293945,
+    "p99_ms": 102.93000030517578,
+    "samples": 199
+  },
+  "stress_off": {
+    "avg_fps": 17.399999618530273,
+    "max_ms": 111.91999816894531,
+    "min_columns": 7319,
+    "mode_changes": 1,
+    "p50_ms": 51.119998931884766,
+    "p99_ms": 109.70999908447266,
+    "samples": 210
+  },
+  "v0": {
+    "avg_fps": 21.5,
+    "columns": 23981,
+    "p50_ms": 45.209999084472656,
+    "p99_ms": 71.94999694824219,
+    "samples": 108,
+    "tiles": 832
+  },
+  "v1": {
+    "avg_fps": 22.0,
+    "columns": 23981,
+    "p50_ms": 45.650001525878906,
+    "p99_ms": 58.18000030517578,
+    "samples": 110,
+    "tiles": 832
+  },
+  "v2": {
+    "avg_fps": 22.100000381469727,
+    "columns": 23971,
+    "p50_ms": 45.400001525878906,
+    "p99_ms": 58.119998931884766,
+    "samples": 111,
+    "tiles": 832
+  }
+}
