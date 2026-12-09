@@ -1,0 +1,582 @@
+//! C1 gauntlet and capture harness (native, env-gated).
+//!
+//! `CANOPY_GAUNTLET=table|dash|captures` runs a scripted pose/config sequence
+//! against the live viewer:
+//!
+//! - `table` — four matched-pose configs (proxies OFF, ON, ON+footprint LOD,
+//!   ON at night) and a `canopy_perf_table.json` with avg/p50/p99.
+//! - `dash` — two Mach-2 (650 m/s) crossings of the ring, samples every
+//!   ~0.1 s and the bare-band recovery time in seconds.
+//! - `captures` — the C1 album (Ballard aerial, Beacon Hill night carpet,
+//!   dusk seam, footprint-LOD pair, stationing-panel UI check).
+//!
+//! The harness only stages poses, toggles the production resources and reads
+//! `Time<Real>`; it does not fork the runtime. Every run is native-only in
+//! practice (it writes files), and exits with AppExit::Success when done.
+
+use std::path::PathBuf;
+
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::time::Real;
+use serde_json::{Map, Value, json};
+
+use crate::camera_authority::{StagedPose, stage_look_at};
+use crate::citypack::STREAM_WORLD_OFFSET;
+use crate::clock::SimClock;
+use crate::geology::Geology;
+use crate::tree_canopy::TreeCanopy;
+use crate::trees::Trees;
+
+const DASH_SPEED: f32 = 650.0; // Mach 2 at sea level, the app's supersonic figure.
+const MEASURE_SECS: f32 = 5.0;
+const FILL_MAX_SECS: f32 = 180.0;
+const CAPTURE_WAIT: f32 = 1.6;
+const NIGHT_MINUTE: f64 = 22.0 * 60.0;
+const DUSK_MINUTE: f64 = 18.5 * 60.0;
+
+#[derive(Debug, Clone, Copy)]
+struct Pose {
+    label: &'static str,
+    x: f32,
+    z: f32,
+    eye: f32,
+    look: [f32; 3],
+}
+
+const BALLARD_AERIAL: Pose = Pose {
+    label: "ballard_aerial",
+    x: -3658.0,
+    z: -6945.0,
+    eye: 210.0,
+    look: [-4200.0, 25.0, -6300.0],
+};
+
+const BEACON_NIGHT: Pose = Pose {
+    label: "beacon_night",
+    x: 1808.0,
+    z: 3257.0,
+    eye: 170.0,
+    look: [1100.0, 15.0, 2350.0],
+};
+
+const SEAM_DUSK: Pose = Pose {
+    label: "seam_dusk",
+    x: -3658.0,
+    z: -6945.0,
+    eye: 300.0,
+    look: [-4300.0, 10.0, -5900.0],
+};
+
+const BALLARD_LOD: Pose = Pose {
+    label: "ballard_lod",
+    x: -3658.0,
+    z: -6945.0,
+    eye: 90.0,
+    look: [-4300.0, 18.0, -6100.0],
+};
+
+#[derive(Debug, Clone, Copy)]
+enum Action {
+    Pose(Pose),
+    Clock(f64),
+    Canopy(bool),
+    Footprint(bool),
+    Wait(f32),
+    WaitStable {
+        max: f32,
+    },
+    Measure {
+        name: &'static str,
+        secs: f32,
+    },
+    Capture(&'static str),
+    Dash {
+        name: &'static str,
+        secs: f32,
+        dir: f32,
+        reset: bool,
+    },
+    Recover {
+        max: f32,
+    },
+    Finish,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Table,
+    Dash,
+    Captures,
+}
+
+impl Mode {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "table" => Some(Self::Table),
+            "dash" => Some(Self::Dash),
+            "captures" => Some(Self::Captures),
+            _ => None,
+        }
+    }
+
+    fn report_name(self) -> &'static str {
+        match self {
+            Self::Table => "canopy_perf_table.json",
+            Self::Dash => "canopy_perf_dash.json",
+            Self::Captures => "canopy_captures.json",
+        }
+    }
+}
+
+#[derive(Resource)]
+struct Gauntlet {
+    mode: Mode,
+    actions: Vec<Action>,
+    index: usize,
+    entered: bool,
+    elapsed: f32,
+    samples: Vec<f32>,
+    results: Map<String, Value>,
+    stable_elapsed: f32,
+    last_columns: usize,
+    last_tiles: usize,
+    steady_columns: usize,
+    pos: Pose,
+    dash_min: usize,
+    dash_peak_ms: f32,
+    dash_samples: Vec<Value>,
+    recovery_s: f32,
+    recovery_armed: bool,
+}
+
+pub struct CanopyGauntletPlugin;
+
+impl Plugin for CanopyGauntletPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, gauntlet_setup)
+            .add_systems(Update, gauntlet_step);
+    }
+}
+
+fn gauntlet_setup(mut commands: Commands) {
+    let Some(raw) = std::env::var("CANOPY_GAUNTLET").ok() else {
+        return;
+    };
+    let Some(mode) = Mode::parse(&raw) else {
+        warn!("CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures)");
+        return;
+    };
+    let actions = match mode {
+        Mode::Table => vec![
+            Action::Pose(BALLARD_AERIAL),
+            Action::Clock(12.0 * 60.0),
+            Action::Canopy(false),
+            Action::Wait(4.0),
+            Action::Measure {
+                name: "off",
+                secs: MEASURE_SECS,
+            },
+            Action::Canopy(true),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Measure {
+                name: "on",
+                secs: MEASURE_SECS,
+            },
+            Action::Footprint(true),
+            Action::Wait(1.0),
+            Action::Measure {
+                name: "footprint",
+                secs: MEASURE_SECS,
+            },
+            Action::Clock(NIGHT_MINUTE),
+            Action::Wait(2.0),
+            Action::Measure {
+                name: "night",
+                secs: MEASURE_SECS,
+            },
+            Action::Finish,
+        ],
+        Mode::Dash => vec![
+            Action::Pose(BALLARD_AERIAL),
+            Action::Clock(12.0 * 60.0),
+            Action::Canopy(true),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Dash {
+                name: "outbound",
+                secs: 8.0,
+                dir: 1.0,
+                reset: true,
+            },
+            Action::Dash {
+                name: "inbound",
+                secs: 8.0,
+                dir: -1.0,
+                reset: false,
+            },
+            Action::Recover { max: 30.0 },
+            Action::Finish,
+        ],
+        Mode::Captures => vec![
+            Action::Pose(BALLARD_AERIAL),
+            Action::Clock(12.0 * 60.0),
+            Action::Canopy(true),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Capture("canopy_ballard_aerial.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(BEACON_NIGHT),
+            Action::Clock(NIGHT_MINUTE),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Capture("canopy_carpet_night.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(SEAM_DUSK),
+            Action::Clock(DUSK_MINUTE),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Capture("canopy_seam_dusk.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(BALLARD_LOD),
+            Action::Clock(12.0 * 60.0),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Footprint(false),
+            Action::Wait(1.0),
+            Action::Capture("canopy_lod_off.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Footprint(true),
+            Action::Wait(1.0),
+            Action::Capture("canopy_lod_on.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Capture("canopy_ui_check.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Finish,
+        ],
+    };
+    info!("CANOPY_GAUNTLET: mode {raw}, {} actions", actions.len());
+    commands.insert_resource(Gauntlet {
+        mode,
+        actions,
+        index: 0,
+        entered: false,
+        elapsed: 0.0,
+        samples: Vec::new(),
+        results: Map::new(),
+        stable_elapsed: 0.0,
+        last_columns: usize::MAX,
+        last_tiles: usize::MAX,
+        steady_columns: 0,
+        pos: BALLARD_AERIAL,
+        dash_min: usize::MAX,
+        dash_peak_ms: 0.0,
+        dash_samples: Vec::new(),
+        recovery_s: 0.0,
+        recovery_armed: false,
+    });
+}
+
+fn gauntlet_step(world: &mut World) {
+    let Some(mut state) = world.remove_resource::<Gauntlet>() else {
+        return;
+    };
+    let dt = world
+        .get_resource::<Time<Real>>()
+        .map(|time| time.delta_secs())
+        .unwrap_or(0.0)
+        .min(0.25);
+    let frame_ms = dt * 1000.0;
+    let Some(action) = state.actions.get(state.index).copied() else {
+        finish(world, &mut state);
+        world.insert_resource(state);
+        return;
+    };
+    if !state.entered {
+        enter(world, &mut state, action, dt);
+        state.entered = true;
+        state.elapsed = 0.0;
+    }
+    state.elapsed += dt;
+
+    match action {
+        Action::Pose(_) | Action::Clock(_) | Action::Canopy(_) | Action::Footprint(_) => {
+            advance(&mut state);
+        }
+        Action::Wait(secs) => {
+            if state.elapsed >= secs {
+                advance(&mut state);
+            }
+        }
+        Action::WaitStable { max } => {
+            let (columns, tiles) = live_counts(world);
+            // At the 24k cap the admission/drop churn moves the column count
+            // by a handful per frame; that is steady state, not growth.
+            let settled =
+                columns.abs_diff(state.last_columns) <= 64 && tiles.abs_diff(state.last_tiles) == 0;
+            if settled && state.last_columns != usize::MAX {
+                state.stable_elapsed += dt;
+            } else {
+                state.stable_elapsed = 0.0;
+                state.last_columns = columns;
+                state.last_tiles = tiles;
+            }
+            if state.stable_elapsed >= 2.0 || state.elapsed >= max {
+                state.steady_columns = columns;
+                info!(
+                    "CANOPY GAUNTLET: settled columns={} tiles={} after {:.1}s",
+                    columns, tiles, state.elapsed
+                );
+                advance(&mut state);
+            }
+        }
+        Action::Measure { name, secs } => {
+            state.samples.push(frame_ms);
+            if state.elapsed >= secs {
+                let (columns, tiles) = live_counts(world);
+                let (avg_fps, p50, p99) = summary(&state.samples);
+                state.results.insert(
+                    name.to_string(),
+                    json!({
+                        "avg_fps": round1(avg_fps),
+                        "p50_ms": round2(p50),
+                        "p99_ms": round2(p99),
+                        "samples": state.samples.len(),
+                        "columns": columns,
+                        "tiles": tiles,
+                    }),
+                );
+                info!(
+                    "CANOPY GAUNTLET: {name} avg {avg_fps:.1} fps p50 {p50:.1} ms p99 {p99:.1} ms columns {columns} tiles {tiles}"
+                );
+                advance(&mut state);
+            }
+        }
+        Action::Capture(_) => {
+            if state.elapsed >= CAPTURE_WAIT {
+                advance(&mut state);
+            }
+        }
+        Action::Dash {
+            name,
+            secs,
+            dir,
+            reset: _,
+        } => {
+            state.pos.x += dir * DASH_SPEED * dt;
+            stage_pose(world, state.pos, Some(400.0));
+            let (columns, _tiles) = live_counts(world);
+            state.dash_min = state.dash_min.min(columns);
+            state.dash_peak_ms = state.dash_peak_ms.max(frame_ms);
+            if state.dash_samples.len() < 400 {
+                state.dash_samples.push(json!({
+                    "t": round1(state.elapsed),
+                    "columns": columns,
+                }));
+            }
+            if state.elapsed >= secs {
+                state.results.insert(
+                    format!("{name}_dash"),
+                    json!({
+                        "min_columns": if state.dash_min == usize::MAX { 0 } else { state.dash_min },
+                        "p99_ms": round2(state.dash_peak_ms),
+                        "samples": state.dash_samples,
+                    }),
+                );
+                info!(
+                    "CANOPY GAUNTLET: {name} min columns {}, peak {:.1} ms",
+                    if state.dash_min == usize::MAX {
+                        0
+                    } else {
+                        state.dash_min
+                    },
+                    state.dash_peak_ms
+                );
+                state.dash_min = usize::MAX;
+                state.dash_peak_ms = 0.0;
+                state.dash_samples.clear();
+                advance(&mut state);
+            }
+        }
+        Action::Recover { max } => {
+            let (columns, _tiles) = live_counts(world);
+            let target = ((state.steady_columns as f32) * 0.9) as usize;
+            if !state.recovery_armed {
+                state.recovery_armed = true;
+                state.recovery_s = 0.0;
+            }
+            if columns >= target || state.elapsed >= max {
+                state.recovery_s = state.elapsed;
+                state.results.insert(
+                    "recovery".to_string(),
+                    json!({
+                        "steady_columns": state.steady_columns,
+                        "target_columns": target,
+                        "end_columns": columns,
+                        "recovery_s": round2(state.recovery_s),
+                    }),
+                );
+                info!(
+                    "CANOPY GAUNTLET: recovery {:.2}s ({} -> {} of {} steady)",
+                    state.recovery_s, target, columns, state.steady_columns
+                );
+                advance(&mut state);
+            }
+        }
+        Action::Finish => finish(world, &mut state),
+    }
+
+    if state.index >= state.actions.len() {
+        // finish() already wrote and requested exit; keep the resource coherent.
+    }
+    world.insert_resource(state);
+}
+
+fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
+    match action {
+        Action::Pose(pose) => {
+            state.pos = pose;
+            stage_pose(world, pose, None);
+            state.stable_elapsed = 0.0;
+            state.last_columns = usize::MAX;
+            state.last_tiles = usize::MAX;
+        }
+        Action::Clock(minute) => {
+            if let Some(mut clock) = world.get_resource_mut::<SimClock>() {
+                clock.minute_of_day = minute;
+            }
+        }
+        Action::Canopy(on) => {
+            if let Some(mut canopy) = world.get_resource_mut::<TreeCanopy>() {
+                canopy.user_enabled = on;
+            }
+        }
+        Action::Footprint(on) => {
+            if let Some(mut trees) = world.get_resource_mut::<Trees>() {
+                trees.footprint_lod = on;
+            }
+        }
+        Action::Dash { reset: true, .. } => {
+            state.pos = BALLARD_AERIAL;
+            state.dash_min = usize::MAX;
+            state.dash_peak_ms = 0.0;
+            state.dash_samples.clear();
+            state.recovery_armed = false;
+            let _ = dt;
+        }
+        Action::Dash { reset: false, .. } => {
+            state.dash_min = usize::MAX;
+            state.dash_peak_ms = 0.0;
+            state.dash_samples.clear();
+            state.recovery_armed = false;
+        }
+        Action::Recover { .. } => {
+            state.recovery_armed = false;
+        }
+        Action::Capture(name) => {
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("captures")
+                .join(name);
+            info!("CANOPY GAUNTLET: capture {}", path.display());
+            world
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(path));
+            if let Some(list) = state
+                .results
+                .entry("captures".to_string())
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+            {
+                list.push(json!(name));
+            }
+        }
+        Action::Measure { .. } => {
+            state.samples.clear();
+        }
+        _ => {}
+    }
+}
+
+fn advance(state: &mut Gauntlet) {
+    state.index += 1;
+    state.entered = false;
+    state.elapsed = 0.0;
+    state.stable_elapsed = 0.0;
+    state.last_columns = usize::MAX;
+    state.last_tiles = usize::MAX;
+    state.samples.clear();
+}
+
+fn stage_pose(world: &mut World, pose: Pose, look_ahead: Option<f32>) {
+    let Some(geology) = world.get_resource::<Geology>() else {
+        return;
+    };
+    let ground = geology.dem.height(pose.x, pose.z);
+    let look = match look_ahead {
+        Some(ahead) => [pose.x + ahead, 0.0, pose.z],
+        None => pose.look,
+    };
+    let Some(mut staged) = world.get_resource_mut::<StagedPose>() else {
+        return;
+    };
+    stage_look_at(
+        &mut staged,
+        "canopy_gauntlet",
+        Vec3::new(STREAM_WORLD_OFFSET + pose.x, ground + pose.eye, pose.z),
+        Vec3::new(STREAM_WORLD_OFFSET + look[0], ground + look[1], look[2]),
+        pose.label,
+    );
+}
+
+fn live_counts(world: &World) -> (usize, usize) {
+    world
+        .get_resource::<TreeCanopy>()
+        .map(|canopy| (canopy.columns, canopy.tile_count()))
+        .unwrap_or((0, 0))
+}
+
+fn summary(samples: &[f32]) -> (f32, f32, f32) {
+    if samples.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    let avg_ms = samples.iter().sum::<f32>() / samples.len() as f32;
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let pick = |p: f32| {
+        let index = ((sorted.len() - 1) as f32 * p).round() as usize;
+        sorted[index.min(sorted.len() - 1)]
+    };
+    (1000.0 / avg_ms.max(0.001), pick(0.50), pick(0.99))
+}
+
+fn round1(value: f32) -> f32 {
+    (value * 10.0).round() / 10.0
+}
+
+fn round2(value: f32) -> f32 {
+    (value * 100.0).round() / 100.0
+}
+
+fn finish(world: &mut World, state: &mut Gauntlet) {
+    if state.results.contains_key("finished") {
+        return;
+    }
+    state.results.insert("finished".to_string(), json!(true));
+    state.results.insert(
+        "mode".to_string(),
+        json!(match state.mode {
+            Mode::Table => "table",
+            Mode::Dash => "dash",
+            Mode::Captures => "captures",
+        }),
+    );
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("datasets/seattle")
+        .join(state.mode.report_name());
+    let body = serde_json::to_string_pretty(&Value::Object(state.results.clone()))
+        .unwrap_or_else(|_| "{}".to_string());
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(error) = std::fs::write(&path, body + "\n") {
+        warn!("CANOPY GAUNTLET: write {}: {error}", path.display());
+    } else {
+        info!("CANOPY GAUNTLET: wrote {}", path.display());
+    }
+    world.write_message(AppExit::Success);
+}

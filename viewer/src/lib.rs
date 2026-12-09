@@ -4,6 +4,7 @@ pub mod audio;
 pub mod blocks;
 pub mod camera;
 pub mod camera_authority;
+pub mod canopy_gauntlet;
 pub mod city_material;
 pub mod city_rhythm;
 pub mod city_tuning;

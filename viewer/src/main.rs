@@ -545,6 +545,7 @@ fn main() {
     .add_plugins(seattle_viewer::camera_authority::CameraAuthorityPlugin)
     .add_plugins(seattle_viewer::trees::TreesPlugin)
     .add_plugins(seattle_viewer::tree_canopy::TreeCanopyPlugin)
+    .add_plugins(seattle_viewer::canopy_gauntlet::CanopyGauntletPlugin)
     .add_plugins(seattle_viewer::traffic_seattle::TrafficPlugin)
     .add_plugins(seattle_viewer::facade::FacadePlugin)
     .add_plugins(seattle_viewer::interior::InteriorPlugin)
