@@ -27,13 +27,14 @@ use crate::clock::SimClock;
 use crate::geology::Geology;
 use crate::tree_canopy::TreeCanopy;
 use crate::trees::Trees;
+use crate::weather::{Weather, WeatherKind};
 
 const DASH_SPEED: f32 = 650.0; // Mach 2 at sea level, the app's supersonic figure.
 const MEASURE_SECS: f32 = 5.0;
 const FILL_MAX_SECS: f32 = 180.0;
 const CAPTURE_WAIT: f32 = 1.6;
 const NIGHT_MINUTE: f64 = 22.0 * 60.0;
-const DUSK_MINUTE: f64 = 18.5 * 60.0;
+const DUSK_MINUTE: f64 = 19.25 * 60.0;
 
 #[derive(Debug, Clone, Copy)]
 struct Pose {
@@ -48,8 +49,8 @@ const BALLARD_AERIAL: Pose = Pose {
     label: "ballard_aerial",
     x: -3658.0,
     z: -6945.0,
-    eye: 210.0,
-    look: [-4200.0, 25.0, -6300.0],
+    eye: 600.0,
+    look: [-3900.0, -100.0, -6000.0],
 };
 
 const BEACON_NIGHT: Pose = Pose {
@@ -64,8 +65,8 @@ const SEAM_DUSK: Pose = Pose {
     label: "seam_dusk",
     x: -3658.0,
     z: -6945.0,
-    eye: 300.0,
-    look: [-4300.0, 10.0, -5900.0],
+    eye: 350.0,
+    look: [-4300.0, -50.0, -6000.0],
 };
 
 const BALLARD_LOD: Pose = Pose {
@@ -82,6 +83,7 @@ enum Action {
     Clock(f64),
     Canopy(bool),
     Footprint(bool),
+    Weather(WeatherKind),
     Wait(f32),
     WaitStable {
         max: f32,
@@ -100,6 +102,7 @@ enum Action {
     Recover {
         max: f32,
     },
+    ForceWindow,
     Finish,
 }
 
@@ -148,6 +151,7 @@ struct Gauntlet {
     dash_samples: Vec<Value>,
     recovery_s: f32,
     recovery_armed: bool,
+    window_forced: bool,
 }
 
 pub struct CanopyGauntletPlugin;
@@ -220,8 +224,11 @@ fn gauntlet_setup(mut commands: Commands) {
         Mode::Captures => vec![
             Action::Pose(BALLARD_AERIAL),
             Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Clear),
             Action::Canopy(true),
             Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
             Action::Capture("canopy_ballard_aerial.png"),
             Action::Wait(CAPTURE_WAIT),
             Action::Pose(BEACON_NIGHT),
@@ -269,7 +276,78 @@ fn gauntlet_setup(mut commands: Commands) {
         dash_samples: Vec::new(),
         recovery_s: 0.0,
         recovery_armed: false,
+        window_forced: false,
     });
+}
+
+/// The screenshots must be 1440x900. On this Hyprland desktop the viewer opens
+/// tiled into half the monitor (941x1030), so the first capture floats and
+/// resizes the game window through `hyprctl`; other environments simply ignore
+/// the missing command.
+fn force_capture_window() {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::process::Command;
+        let clients = Command::new("hyprctl").args(["clients", "-j"]).output();
+        let Ok(clients) = clients else {
+            return;
+        };
+        let Ok(list) = serde_json::from_slice::<Value>(&clients.stdout) else {
+            return;
+        };
+        let Some(client) = list.as_array().and_then(|clients| {
+            clients.iter().find(|client| {
+                client["title"]
+                    .as_str()
+                    .is_some_and(|title| title.contains("Manhattan"))
+            })
+        }) else {
+            return;
+        };
+        let Some(address) = client["address"].as_str().map(str::to_string) else {
+            return;
+        };
+        let floating = client["floating"].as_bool().unwrap_or(false);
+        // Hyprland 0.56 is Lua-only: dispatchers return tables and must be
+        // fed to hl.dispatch. Plain `hyprctl dispatch` no longer works.
+        let _ = Command::new("hyprctl")
+            .args([
+                "eval",
+                &format!("hl.dispatch(hl.dsp.focus({{ window = 'address:{address}' }}))"),
+            ])
+            .status();
+        if !floating {
+            let _ = Command::new("hyprctl")
+                .args([
+                    "eval",
+                    "hl.dispatch(hl.dsp.window.float({ action = \"toggle\" }))",
+                ])
+                .status();
+        }
+        let _ = Command::new("hyprctl")
+            .args([
+                "eval",
+                "hl.dispatch(hl.dsp.window.resize({ x = 1440, y = 900 }))",
+            ])
+            .status();
+        let _ = Command::new("hyprctl")
+            .args(["eval", "hl.dispatch(hl.dsp.window.center())"])
+            .status();
+        let size = Command::new("hyprctl")
+            .args(["clients", "-j"])
+            .output()
+            .ok()
+            .and_then(|output| serde_json::from_slice::<Value>(&output.stdout).ok())
+            .and_then(|list| {
+                list.as_array().and_then(|clients| {
+                    clients
+                        .iter()
+                        .find(|client| client["address"].as_str() == Some(address.as_str()))
+                        .and_then(|client| client["size"].as_array().cloned())
+                })
+            });
+        info!("CANOPY GAUNTLET: capture window size {size:?}");
+    }
 }
 
 fn gauntlet_step(world: &mut World) {
@@ -295,7 +373,12 @@ fn gauntlet_step(world: &mut World) {
     state.elapsed += dt;
 
     match action {
-        Action::Pose(_) | Action::Clock(_) | Action::Canopy(_) | Action::Footprint(_) => {
+        Action::Pose(_)
+        | Action::Clock(_)
+        | Action::Canopy(_)
+        | Action::Footprint(_)
+        | Action::Weather(_)
+        | Action::ForceWindow => {
             advance(&mut state);
         }
         Action::Wait(secs) => {
@@ -451,6 +534,12 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
                 trees.footprint_lod = on;
             }
         }
+        Action::Weather(kind) => {
+            if let Some(mut weather) = world.get_resource_mut::<Weather>() {
+                weather.auto = false;
+                weather.force(kind);
+            }
+        }
         Action::Dash { reset: true, .. } => {
             state.pos = BALLARD_AERIAL;
             state.dash_min = usize::MAX;
@@ -483,6 +572,12 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
                 .as_array_mut()
             {
                 list.push(json!(name));
+            }
+        }
+        Action::ForceWindow => {
+            if !state.window_forced {
+                force_capture_window();
+                state.window_forced = true;
             }
         }
         Action::Measure { .. } => {
