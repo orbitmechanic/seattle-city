@@ -3,6 +3,9 @@ name = "seattle-viewer"
 version = "0.1.0"
 edition = "2024"
 description = "Cinematic fly-through viewer and city builder — Seattle"
+# The crate also carries the offline hierarchy_eval and pilot_gen tools; a bare
+# `cargo run` must boot the viewer, not ask which binary.
+default-run = "seattle-viewer"
 
 [dependencies]
 bevy = { version = "0.20.1", features = ["jpeg"] }

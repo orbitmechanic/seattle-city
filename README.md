@@ -14,10 +14,14 @@
 
 ```bash
 cd viewer
-cargo run --release
+cargo run --release -- --seattle
 # or build once and run the release binary from the viewer directory:
-cargo build --release && ./target/release/seattle-viewer
+cargo build --release --bin seattle-viewer && ./target/release/seattle-viewer --seattle
 ```
+
+`--seattle` is required: the default boot is the legacy Manhattan scene, whose
+two GLBs are not shipped in this repo. The Seattle boot sets `SEATTLE_S2/S3`
+and streams the CityPack city.
 
 First launch takes a few seconds while the 130 MB city mesh and its textures
 load.  A 1440×900 window opens on the overview camera.
