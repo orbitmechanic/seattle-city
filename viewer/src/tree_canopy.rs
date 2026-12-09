@@ -45,6 +45,11 @@ const HEADER_BYTES: usize = 24;
 const COLUMN_STRIDE: usize = 5;
 const CANOPY_PATH: &str = "assets/datasets/seattle_canopy.bin";
 const DESPAWN_PER_FRAME: usize = 512;
+/// Admission burst while the cap has headroom. C1 shipped one tile per frame;
+/// the Mach-2 gauntlet measured a 15.5 s bare-band recovery, so a moving camera
+/// may now admit up to three while the live count still fits under the cap. At
+/// the cap the old single-admission/farthest-drop rule is kept.
+const ADMIT_PER_FRAME: usize = 3;
 const TELEMETRY_SECS: f32 = 5.0;
 /// A column is narrower than its cell so the far ring reads as clumps, not a
 /// continuous wall of boxes.
@@ -466,8 +471,61 @@ fn canopy_ring(
     for key in leaving {
         evict_tile(canopy, key);
     }
-    // Admit exactly one nearest missing tile this frame.
-    let mut best: Option<(f32, TileKey)> = None;
+    // Admit the nearest missing tiles: up to ADMIT_PER_FRAME while the cap has
+    // headroom; exactly one (with the farthest-drop rule) once the cap binds.
+    let mut admitted = 0usize;
+    while admitted < ADMIT_PER_FRAME {
+        let Some((key, tile_columns)) = nearest_missing(&dataset, canopy, center) else {
+            break;
+        };
+        let headroom = canopy.columns + tile_columns <= COLUMN_CAP;
+        if !headroom {
+            if admitted > 0 {
+                break;
+            }
+            let live: HashMap<TileKey, usize> = canopy
+                .tiles
+                .iter()
+                .map(|(key, state)| (*key, state.columns))
+                .collect();
+            let (drops, fits) = cap_plan(&live, tile_columns, center);
+            if !drops.is_empty() {
+                canopy.cap_drops += drops.len();
+                warn!(
+                    "TREES PROXY: cap pressure — dropping {} farthest tile(s) for {:?} ({} columns)",
+                    drops.len(),
+                    key,
+                    tile_columns
+                );
+            }
+            for drop in drops {
+                evict_tile(canopy, drop);
+            }
+            if !fits {
+                warn!(
+                    "TREES PROXY: tile {:?} ({} columns) does not fit under COLUMN_CAP",
+                    key, tile_columns
+                );
+                break;
+            }
+        }
+        let Some(records) = dataset.tile(key) else {
+            break;
+        };
+        spawn_tile(&mut commands, &assets, &geology, canopy, key, records);
+        admitted += 1;
+        if !headroom {
+            break;
+        }
+    }
+}
+
+fn nearest_missing(
+    dataset: &CanopyDataset,
+    canopy: &TreeCanopy,
+    center: [f32; 2],
+) -> Option<(TileKey, usize)> {
+    let mut best: Option<(f32, TileKey, usize)> = None;
     for key in ring_tiles(center) {
         if canopy.tiles.contains_key(&key) {
             continue;
@@ -479,52 +537,24 @@ fn canopy_ring(
             continue;
         }
         let distance = tile_distance(key, center);
-        if best.is_none_or(|(best_distance, best_key)| {
+        if best.is_none_or(|(best_distance, best_key, _)| {
             distance < best_distance || (distance == best_distance && key < best_key)
         }) {
-            best = Some((distance, key));
+            best = Some((distance, key, records.len()));
         }
     }
-    let Some((_distance, key)) = best else {
-        return;
-    };
-    let Some(records) = dataset.tile(key) else {
-        return;
-    };
-    let tile_columns = records.len();
-    if tile_columns == 0 {
-        return;
-    }
-    let live: HashMap<TileKey, usize> = canopy
-        .tiles
-        .iter()
-        .map(|(key, state)| (*key, state.columns))
-        .collect();
-    let (drops, fits) = if canopy.columns + tile_columns > COLUMN_CAP {
-        cap_plan(&live, tile_columns, center)
-    } else {
-        (Vec::new(), true)
-    };
-    if !drops.is_empty() {
-        canopy.cap_drops += drops.len();
-        warn!(
-            "TREES PROXY: cap pressure — dropping {} farthest tile(s) for {:?} ({} columns)",
-            drops.len(),
-            key,
-            tile_columns
-        );
-    }
-    for drop in drops {
-        evict_tile(canopy, drop);
-    }
-    if !fits {
-        warn!(
-            "TREES PROXY: tile {:?} ({} columns) does not fit under COLUMN_CAP",
-            key, tile_columns
-        );
-        return;
-    }
-    let mut entities = Vec::with_capacity(tile_columns);
+    best.map(|(_distance, key, columns)| (key, columns))
+}
+
+fn spawn_tile(
+    commands: &mut Commands,
+    assets: &TreeCanopyAssets,
+    geology: &Geology,
+    canopy: &mut TreeCanopy,
+    key: TileKey,
+    records: &[CanopyRecord],
+) {
+    let mut entities = Vec::with_capacity(records.len());
     for record in records {
         let world_x = key.x as f32 * TILE_M + (record.col_x as f32 + 0.5) * CELL_M;
         let world_z = key.z as f32 * TILE_M + (record.col_z as f32 + 0.5) * CELL_M;
@@ -554,7 +584,7 @@ fn canopy_ring(
         key,
         TileState {
             entities,
-            columns: tile_columns,
+            columns: records.len(),
         },
     );
 }
