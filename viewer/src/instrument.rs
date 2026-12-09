@@ -128,6 +128,9 @@ fn toggle_instruments(keys: Res<ButtonInput<KeyCode>>, mut instruments: ResMut<I
 fn draw_instruments(
     instruments: Res<Instruments>,
     tuning: Res<crate::city_tuning::CityTuning>,
+    trees: Option<Res<crate::trees::Trees>>,
+    canopy: Option<Res<crate::tree_canopy::TreeCanopy>>,
+    debug: Option<Res<crate::tree_debug::DebugView>>,
     camera: Single<&FlyCamera, With<FlyCamera>>,
     mut text: Query<(&mut Text, &mut Visibility), With<InstrumentText>>,
 ) {
@@ -167,6 +170,19 @@ fn draw_instruments(
             tuning.grip_max_g,
             tuning.fire_stage_pace,
             tuning.admission_budget_ms
+        ));
+        let active = trees.as_ref().map(|trees| trees.active).unwrap_or(0);
+        let columns = canopy.as_ref().map(|canopy| canopy.columns).unwrap_or(0);
+        let tiles = canopy
+            .as_ref()
+            .map(|canopy| canopy.tile_count())
+            .unwrap_or(0);
+        let view = debug
+            .as_ref()
+            .map(|debug| debug.mode.label())
+            .unwrap_or("OFF");
+        body.0.push_str(&format!(
+            "\nTREES active {active}  canopy {columns} cols / {tiles} tiles  debug {view}"
         ));
     }
 }

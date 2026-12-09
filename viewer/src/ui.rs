@@ -14,6 +14,7 @@ use crate::stationing::{
     CivilCoordinate, StationToggle, Stationing, StationingConfig, StationingState, toggle_station,
 };
 use crate::tree_canopy::TreeCanopy;
+use crate::tree_debug::{DebugMode, DebugView, DebugViewLabel};
 use crate::trees::Trees;
 use crate::weather::Weather;
 
@@ -159,12 +160,51 @@ fn tree_toggle_button(base: &mut ChildSpawnerCommands, label: &str, toggle: Tree
     );
 }
 
+fn debug_view_button(base: &mut ChildSpawnerCommands) {
+    let mut entity = base.spawn((
+        Button,
+        Hovered::default(),
+        Node {
+            min_width: px(136),
+            height: px(28),
+            padding: UiRect::horizontal(px(8)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(5)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.12, 0.17, 0.25, 0.92)),
+        BorderColor::all(Color::srgba(0.45, 0.62, 0.82, 0.75)),
+    ));
+    entity.with_children(|p| {
+        p.spawn((
+            DebugViewLabel,
+            Text::new("Debug view: OFF [\\]"),
+            TextFont {
+                font_size: FontSize::Px(12.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.88, 0.93, 1.0)),
+        ));
+    });
+    entity.observe(
+        move |_: On<Activate>, mut view: Option<ResMut<DebugView>>| {
+            if let Some(view) = view.as_mut() {
+                view.mode = view.mode.next();
+            }
+        },
+    );
+}
+
 /// Update the two checkbox labels every frame: the canopy count moves as tiles
 /// stream. This is two Text writes, not a new instrument loop.
 pub fn update_tree_toggles(
     canopy: Option<Res<TreeCanopy>>,
     trees: Option<Res<Trees>>,
+    debug: Option<Res<DebugView>>,
     mut labels: Query<(&TreeToggleLabel, &mut Text)>,
+    mut debug_labels: Query<(&DebugViewLabel, &mut Text), Without<TreeToggleLabel>>,
 ) {
     let canopy_on = canopy
         .as_ref()
@@ -187,6 +227,13 @@ pub fn update_tree_toggles(
                 format!("{} Pixel LOD", if pixel_lod { "[x]" } else { "[ ]" })
             }
         };
+    }
+    let label = debug
+        .as_ref()
+        .map(|debug| debug.mode.label())
+        .unwrap_or(DebugMode::Off.label());
+    for (_marker, mut text) in &mut debug_labels {
+        text.0 = format!("Debug view: {label} [\\]");
     }
 }
 
@@ -364,6 +411,16 @@ pub fn spawn_ui(mut commands: Commands) {
             .with_children(|row| {
                 tree_toggle_button(row, "Canopy proxies", TreeToggle::Canopy);
                 tree_toggle_button(row, "Pixel LOD", TreeToggle::PixelLod);
+            });
+            p.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: px(6),
+                row_gap: px(6),
+                ..default()
+            })
+            .with_children(|row| {
+                debug_view_button(row);
             });
             p.spawn((
                 StationText,

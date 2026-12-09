@@ -39,6 +39,7 @@ pub mod street_furniture;
 pub mod traffic;
 pub mod traffic_seattle;
 pub mod tree_canopy;
+pub mod tree_debug;
 pub mod trees;
 pub mod ui;
 pub mod weather;

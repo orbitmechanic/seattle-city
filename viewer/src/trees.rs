@@ -20,8 +20,8 @@ use crate::citypack::{STREAM_WORLD_OFFSET, wanted_neighborhoods};
 use crate::geology::{Geology, s2_enabled};
 
 pub const TREES_PATH: &str = "assets/datasets/seattle_trees.bin";
-const LOAD_M: f32 = 850.0;
-const UNLOAD_M: f32 = 1050.0;
+pub const LOAD_M: f32 = 850.0;
+pub const UNLOAD_M: f32 = 1050.0;
 pub const SPAWN_PER_FRAME: usize = 320;
 pub const MAX_ACTIVE: usize = 6500;
 const UNLOAD_PER_FRAME: usize = 450;
@@ -204,6 +204,9 @@ pub fn lod_for_footprint(height_m: f32, distance_m: f32, fov_y: f32, viewport_h:
 pub struct TreeAssets {
     /// [species][tint][lod]
     meshes: Vec<Vec<Vec<Handle<Mesh>>>>,
+    /// The same ladders with the vertex colour attribute forced to white, so a
+    /// flat debug material is not multiplied by the green foliage colour.
+    debug_meshes: Vec<Vec<Vec<Handle<Mesh>>>>,
     pub material: Handle<StandardMaterial>,
 }
 
@@ -213,6 +216,13 @@ impl TreeAssets {
         let tint = (tint as usize).min(self.meshes[species].len() - 1);
         let lod = (lod as usize).min(self.meshes[species][tint].len() - 1);
         self.meshes[species][tint][lod].clone()
+    }
+
+    pub fn debug_mesh(&self, species: u8, tint: u8, lod: u8) -> Handle<Mesh> {
+        let species = (species as usize).min(self.debug_meshes.len() - 1);
+        let tint = (tint as usize).min(self.debug_meshes[species].len() - 1);
+        let lod = (lod as usize).min(self.debug_meshes[species][tint].len() - 1);
+        self.debug_meshes[species][tint][lod].clone()
     }
 
     pub fn draw_groups(&self) -> usize {
@@ -225,6 +235,12 @@ pub struct TreeVisual {
     pub species: u8,
     pub tint: u8,
     pub lod: u8,
+    /// Neighborhood chunk index; the C2 streaming heatmap classifies a whole
+    /// chunk by its centre distance.
+    pub node: usize,
+    /// The normal material for this tree, restored exactly when a debug view
+    /// exits.
+    pub base_material: Handle<StandardMaterial>,
 }
 
 #[derive(Resource, Default)]
@@ -245,12 +261,19 @@ pub struct Trees {
 
 pub struct TreesPlugin;
 
+/// All near-field tree systems. The C2 debug material/mesh layer is ordered
+/// after this set so its mesh choice is not overwritten by the LOD tick.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TreeVisualSet;
+
 impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_trees).add_systems(
-            Update,
-            (tree_stream, tree_lod_update, tree_wind, tree_capture),
-        );
+        app.add_systems(Startup, setup_trees)
+            .configure_sets(Update, TreeVisualSet)
+            .add_systems(
+                Update,
+                (tree_stream, tree_lod_update, tree_wind, tree_capture).in_set(TreeVisualSet),
+            );
     }
 }
 
@@ -282,20 +305,31 @@ fn setup_trees(
         ..default()
     });
     let mut all = Vec::new();
+    let mut debug_all = Vec::new();
     for species in 0..SPECIES.len() {
         let mut tints = Vec::new();
+        let mut debug_tints = Vec::new();
         for tint in 0..TINT_COUNT {
             let mut lods = Vec::new();
+            let mut debug_lods = Vec::new();
             for lod in 0..3 {
                 let mesh = tree_mesh(species, tint, lod);
+                let mut debug = mesh.clone();
+                // No vertex colours in the debug twin: the flat diagnostic
+                // material must not be multiplied by the foliage palette.
+                debug.remove_attribute(Mesh::ATTRIBUTE_COLOR);
                 lods.push(meshes.add(mesh));
+                debug_lods.push(meshes.add(debug));
             }
             tints.push(lods);
+            debug_tints.push(debug_lods);
         }
         all.push(tints);
+        debug_all.push(debug_tints);
     }
     commands.insert_resource(TreeAssets {
         meshes: all,
+        debug_meshes: debug_all,
         material,
     });
     commands.insert_resource(Trees {
@@ -630,13 +664,20 @@ fn spawn_records(world: &mut World, node: usize, records: &[TreeRecord]) {
         let species = canopy_species(record.x, record.z, record.species);
         let mesh = world.resource::<TreeAssets>().mesh(species, tint, lod);
         let material = world.resource::<TreeAssets>().material.clone();
+        let base_material = material.clone();
         let entity = world
             .spawn((
                 Mesh3d(mesh),
                 MeshMaterial3d(material),
                 Transform::from_xyz(world_x, y, record.z)
                     .with_scale(Vec3::splat(record.height.max(2.0))),
-                TreeVisual { species, tint, lod },
+                TreeVisual {
+                    species,
+                    tint,
+                    lod,
+                    node,
+                    base_material,
+                },
                 NotShadowCaster,
                 Name::new("tree"),
             ))

@@ -3078,3 +3078,50 @@ served bde6ef1c962010e6cd27ac78e1b685a585406a21a7cdf29e55697b9aad2c43fc
 ```
 
 The live index also carries the `Error.stackTraceLimit` line (the next panic names its caller without a rebuild).
+
+## C2 — Chlorophyll debug views (canopy-c2, not tagged)
+
+**V0 ring heatmap.** Canopy residents turn amber when `TreeCanopy::cap_pressure()`; the next-admit
+wave is previewed as cyan columns. The preview keys come from `tree_canopy::next_admit_candidates`, the same
+function C1's admission loop uses (`ring_tiles` + `tile_distance`), not a duplicate. Preview columns are
+debug-only entities (`CanopyPreviewColumn`), never counted in the cap or telemetry.
+
+**V1 streaming heatmap.** Near-field tree chunks are tinted by the chunk centre distance from the camera:
+green `< LOAD_M` (850 m), yellow `< UNLOAD_M` (1050 m), violet beyond (streamed out). Node centres come from
+C1's CityPack `Geology.pack`. (`tree_lod_update` still computes its distance with `Vec3::truncate()` = XY;
+V1 uses explicit XZ. That C1 LOD bug is filed, not silently changed.)
+
+**V2 LOD colour-coding.** Each tree's material is swapped to flat red (near) / yellow (mid) / blue (far),
+using white-vertex debug mesh twins so the foliage vertex colour cannot multiply the diagnostic colour.
+`\` cycles OFF → V0 → V1 → V2 → OFF; `--debug-view 0|1|2` and web `?debug_view=` seed capture scripts.
+Per-entity base handles restore exact materials on exit.
+
+**HUD.** Stationing panel gains a "Debug view: … [\\]" row; F3 instruments gain
+`TREES active … canopy … cols / … tiles debug …`.
+
+**Perf (same-session C1 tag reference, 1440x900 album / tiled window for perf):**
+
+| config | avg fps | p50 ms | p99 ms |
+|---|---:|---:|---:|
+| C1 tag ON (reference) | 24.3 | 41.5 | 51.7 |
+| C2 debug OFF | 25.1 | 39.5 | 60.6 |
+| V0 ring | 24.9 | 39.7 | 61.1 |
+| V1 stream | 25.8 | 39.1 | 58.3 |
+| V2 LOD | 25.7 | 39.3 | 53.0 |
+| stress OFF (650 m/s, 12 s) | 20.0 | 46.0 | 84.6 (max 89.2) |
+| stress cycling views | 18.2 | 50.6 | 90.1 (max 92.9) |
+
+Absolute FPS drifted run-to-run (21.6–25.9 debug-OFF) with GPU clocks; the C1 tag was measured in the same
+session for the guard. Cycling in motion adds ~9 % avg and ~6 ms p99, with no max spike beyond the debug-OFF
+baseline.
+
+**Tests.** `tests/tree_debug_views.rs`: material restoration at two poses for all three views, `\` cycle order,
+and the V0 next-admit list checked against C1's ring ordering. Full release suite 192 passed.
+
+**Captures (1440x900).** `captures/dbg_v0_ring_heatmap.png`, `dbg_v1_tile_stream.png`, `dbg_v2_lod_codes.png`,
+`dbg_seam_annulus.png`; the stationing row and F3 TREES line are in frame.
+
+**Open blocker — not tagged.** The V1/V2 Ballard album frames still read green: entity inspection at capture
+shows the debug mesh/material handles applied, and a dedicated tree-pose run fills the frame with the red debug
+tree, but the album pose is not legible. Do not tag `seattle-c2` until the V1/V2 album leg is fixed. The C1
+`tree_lod_update` XY-distance bug is the next suspect for tier mixing.

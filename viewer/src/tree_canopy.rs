@@ -53,8 +53,8 @@ const ADMIT_PER_FRAME: usize = 3;
 const TELEMETRY_SECS: f32 = 5.0;
 /// A column is narrower than its cell so the far ring reads as clumps, not a
 /// continuous wall of boxes.
-const COLUMN_WIDTH: f32 = CELL_M * 0.62;
-const COLUMN_SINK_M: f32 = 0.2;
+pub(crate) const COLUMN_WIDTH: f32 = CELL_M * 0.62;
+pub(crate) const COLUMN_SINK_M: f32 = 0.2;
 const SPECIES_COUNT: usize = 6;
 
 /// Near-field palette, in linear RGB (the same values the tree meshes bake into
@@ -219,6 +219,9 @@ impl CanopyDataset {
 #[derive(Component)]
 pub struct CanopyColumn {
     pub tile: TileKey,
+    /// Species material for this column, restored exactly when a debug view
+    /// exits.
+    pub base_material: Handle<StandardMaterial>,
 }
 
 struct TileState {
@@ -228,8 +231,8 @@ struct TileState {
 
 #[derive(Resource)]
 pub struct TreeCanopyAssets {
-    mesh: Handle<Mesh>,
-    materials: [Handle<StandardMaterial>; SPECIES_COUNT],
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) materials: [Handle<StandardMaterial>; SPECIES_COUNT],
 }
 
 #[derive(Resource)]
@@ -270,6 +273,20 @@ impl TreeCanopy {
 
     pub fn tile_count(&self) -> usize {
         self.tiles.len()
+    }
+
+    pub fn contains_tile(&self, key: TileKey) -> bool {
+        self.tiles.contains_key(&key)
+    }
+
+    pub fn live_tiles(&self) -> impl Iterator<Item = (TileKey, usize)> + '_ {
+        self.tiles.iter().map(|(key, state)| (*key, state.columns))
+    }
+
+    /// True when the cap is close enough that the next admission would have to
+    /// drop a far tile; V0 paints residents amber in this state.
+    pub fn cap_pressure(&self) -> bool {
+        self.columns + 256 >= COLUMN_CAP
     }
 }
 
@@ -363,6 +380,50 @@ pub fn ring_tiles(center: [f32; 2]) -> Vec<TileKey> {
                 out.push(key);
             }
         }
+    }
+    out
+}
+
+/// The next `count` missing tiles the ring would admit, nearest first.
+///
+/// This is the single admission-order implementation: C1's admission loop and
+/// the V0 debug heatmap both call it with the live-set predicate. `is_live` is
+/// called for every candidate check, so callers should pass an O(1) set.
+pub fn next_admit_candidates<F>(
+    dataset: &CanopyDataset,
+    is_live: F,
+    center: [f32; 2],
+    count: usize,
+) -> Vec<(TileKey, usize)>
+where
+    F: Fn(TileKey) -> bool,
+{
+    let mut selected: Vec<TileKey> = Vec::with_capacity(count);
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let mut best: Option<(f32, TileKey, usize)> = None;
+        for key in ring_tiles(center) {
+            if is_live(key) || selected.contains(&key) {
+                continue;
+            }
+            let Some(records) = dataset.tile(key) else {
+                continue;
+            };
+            if records.is_empty() {
+                continue;
+            }
+            let distance = tile_distance(key, center);
+            if best.is_none_or(|(best_distance, best_key, _)| {
+                distance < best_distance || (distance == best_distance && key < best_key)
+            }) {
+                best = Some((distance, key, records.len()));
+            }
+        }
+        let Some((_distance, key, columns)) = best else {
+            break;
+        };
+        selected.push(key);
+        out.push((key, columns));
     }
     out
 }
@@ -473,11 +534,13 @@ fn canopy_ring(
     }
     // Admit the nearest missing tiles: up to ADMIT_PER_FRAME while the cap has
     // headroom; exactly one (with the farthest-drop rule) once the cap binds.
-    let mut admitted = 0usize;
-    while admitted < ADMIT_PER_FRAME {
-        let Some((key, tile_columns)) = nearest_missing(&dataset, canopy, center) else {
-            break;
-        };
+    let candidates = next_admit_candidates(
+        &dataset,
+        |key| canopy.contains_tile(key),
+        center,
+        ADMIT_PER_FRAME,
+    );
+    for (admitted, (key, tile_columns)) in candidates.into_iter().enumerate() {
         let headroom = canopy.columns + tile_columns <= COLUMN_CAP;
         if !headroom {
             if admitted > 0 {
@@ -513,37 +576,10 @@ fn canopy_ring(
             break;
         };
         spawn_tile(&mut commands, &assets, &geology, canopy, key, records);
-        admitted += 1;
         if !headroom {
             break;
         }
     }
-}
-
-fn nearest_missing(
-    dataset: &CanopyDataset,
-    canopy: &TreeCanopy,
-    center: [f32; 2],
-) -> Option<(TileKey, usize)> {
-    let mut best: Option<(f32, TileKey, usize)> = None;
-    for key in ring_tiles(center) {
-        if canopy.tiles.contains_key(&key) {
-            continue;
-        }
-        let Some(records) = dataset.tile(key) else {
-            continue;
-        };
-        if records.is_empty() {
-            continue;
-        }
-        let distance = tile_distance(key, center);
-        if best.is_none_or(|(best_distance, best_key, _)| {
-            distance < best_distance || (distance == best_distance && key < best_key)
-        }) {
-            best = Some((distance, key, records.len()));
-        }
-    }
-    best.map(|(_distance, key, columns)| (key, columns))
 }
 
 fn spawn_tile(
@@ -563,7 +599,10 @@ fn spawn_tile(
         let material = assets.materials[(record.species as usize).min(SPECIES_COUNT - 1)].clone();
         let entity = commands
             .spawn((
-                CanopyColumn { tile: key },
+                CanopyColumn {
+                    tile: key,
+                    base_material: material.clone(),
+                },
                 Mesh3d(assets.mesh.clone()),
                 MeshMaterial3d(material),
                 Transform::from_xyz(

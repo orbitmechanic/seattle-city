@@ -363,6 +363,13 @@ fn parse_args() -> Args {
             }
             "--report" => args.report = it.next(),
             "--weather" => args.weather = it.next(),
+            "--debug-view" => {
+                if let Some(value) = it.next() {
+                    unsafe {
+                        std::env::set_var("SEATTLE_DEBUG_VIEW", value);
+                    }
+                }
+            }
             "--view" => {
                 args.view = match it.next().as_deref() {
                     Some("street") => ViewPreset::Street,
@@ -546,6 +553,7 @@ fn main() {
     .add_plugins(seattle_viewer::trees::TreesPlugin)
     .add_plugins(seattle_viewer::tree_canopy::TreeCanopyPlugin)
     .add_plugins(seattle_viewer::canopy_gauntlet::CanopyGauntletPlugin)
+    .add_plugins(seattle_viewer::tree_debug::TreeDebugPlugin)
     .add_plugins(seattle_viewer::traffic_seattle::TrafficPlugin)
     .add_plugins(seattle_viewer::facade::FacadePlugin)
     .add_plugins(seattle_viewer::interior::InteriorPlugin)
