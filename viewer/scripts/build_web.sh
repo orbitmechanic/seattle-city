@@ -35,7 +35,7 @@ for dir in shaders sounds textures landmarks styles terrain horizon; do
 done
 mkdir -p "$OUT/assets/datasets" "$OUT/assets/models" "$OUT/datasets/seattle"
 cp assets/datasets/seattle.citypack assets/datasets/seattle_trees.bin \
-  "$OUT/assets/datasets/"
+  assets/datasets/seattle_canopy.bin "$OUT/assets/datasets/"
 cp assets/models/building_perimeters.json assets/models/facade_catalog.json \
   assets/models/intersections.json assets/models/signage_catalog.json \
   assets/models/street_centrelines.json assets/models/space_needle_low.glb \

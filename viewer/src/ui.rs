@@ -13,6 +13,8 @@ use crate::environment::{Environment, fog_cull_distance};
 use crate::stationing::{
     CivilCoordinate, StationToggle, Stationing, StationingConfig, StationingState, toggle_station,
 };
+use crate::tree_canopy::TreeCanopy;
+use crate::trees::Trees;
 use crate::weather::Weather;
 
 #[derive(Component)]
@@ -29,6 +31,15 @@ pub struct StationButton(pub StationToggle);
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockButton(pub ClockAction);
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeToggleLabel(pub TreeToggle);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeToggle {
+    Canopy,
+    PixelLod,
+}
 
 fn button(base: &mut ChildSpawnerCommands, label: &str, action: ClockAction) {
     let mut entity = base.spawn((
@@ -96,6 +107,87 @@ fn station_button(base: &mut ChildSpawnerCommands, label: &str, toggle: StationT
             toggle_station(&mut config, toggle);
         },
     );
+}
+
+fn tree_toggle_button(base: &mut ChildSpawnerCommands, label: &str, toggle: TreeToggle) {
+    let mut entity = base.spawn((
+        Button,
+        Hovered::default(),
+        Node {
+            min_width: px(136),
+            height: px(28),
+            padding: UiRect::horizontal(px(8)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(5)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.12, 0.17, 0.25, 0.92)),
+        BorderColor::all(Color::srgba(0.45, 0.62, 0.82, 0.75)),
+    ));
+    entity.with_children(|p| {
+        p.spawn((
+            TreeToggleLabel(toggle),
+            Text::new(label),
+            TextFont {
+                font_size: FontSize::Px(12.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.88, 0.93, 1.0)),
+        ));
+    });
+    entity.observe(
+        move |_: On<Activate>,
+              mut canopy: Option<ResMut<TreeCanopy>>,
+              mut trees: Option<ResMut<Trees>>| {
+            match toggle {
+                TreeToggle::Canopy => {
+                    if let Some(canopy) = canopy.as_mut()
+                        && !canopy.hard_off
+                    {
+                        canopy.user_enabled = !canopy.user_enabled;
+                    }
+                }
+                TreeToggle::PixelLod => {
+                    if let Some(trees) = trees.as_mut() {
+                        trees.footprint_lod = !trees.footprint_lod;
+                    }
+                }
+            }
+        },
+    );
+}
+
+/// Update the two checkbox labels every frame: the canopy count moves as tiles
+/// stream. This is two Text writes, not a new instrument loop.
+pub fn update_tree_toggles(
+    canopy: Option<Res<TreeCanopy>>,
+    trees: Option<Res<Trees>>,
+    mut labels: Query<(&TreeToggleLabel, &mut Text)>,
+) {
+    let canopy_on = canopy
+        .as_ref()
+        .map(|canopy| {
+            canopy.active() && !trees.as_ref().map(|trees| trees.disabled).unwrap_or(false)
+        })
+        .unwrap_or(false);
+    let canopy_columns = canopy.as_ref().map(|canopy| canopy.columns).unwrap_or(0);
+    let pixel_lod = trees
+        .as_ref()
+        .map(|trees| trees.footprint_lod)
+        .unwrap_or(false);
+    for (label, mut text) in &mut labels {
+        text.0 = match label.0 {
+            TreeToggle::Canopy => format!(
+                "{} Canopy proxies {canopy_columns}",
+                if canopy_on { "[x]" } else { "[ ]" }
+            ),
+            TreeToggle::PixelLod => {
+                format!("{} Pixel LOD", if pixel_lod { "[x]" } else { "[ ]" })
+            }
+        };
+    }
 }
 
 fn controls_text(layout: ControlLayout, mode: SpeedMode) -> String {
@@ -261,6 +353,17 @@ pub fn spawn_ui(mut commands: Commands) {
                 station_button(row, "ticks [T]", StationToggle::Ticks);
                 station_button(row, "coords [C]", StationToggle::Coords);
                 station_button(row, "set [G]", StationToggle::Set);
+            });
+            p.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: px(6),
+                row_gap: px(6),
+                ..default()
+            })
+            .with_children(|row| {
+                tree_toggle_button(row, "Canopy proxies", TreeToggle::Canopy);
+                tree_toggle_button(row, "Pixel LOD", TreeToggle::PixelLod);
             });
             p.spawn((
                 StationText,

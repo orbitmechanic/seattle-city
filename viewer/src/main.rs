@@ -74,6 +74,7 @@ use seattle_viewer::{
     },
     ui::{
         handle_calendar_keys, spawn_ui, update_controls_text, update_station_text, update_status,
+        update_tree_toggles,
     },
     weather::{
         Weather, WeatherPlugin, handle_weather_keys, update_weather, update_weather_visuals,
@@ -543,6 +544,7 @@ fn main() {
     .add_plugins(seattle_viewer::geology::GeologyPlugin)
     .add_plugins(seattle_viewer::camera_authority::CameraAuthorityPlugin)
     .add_plugins(seattle_viewer::trees::TreesPlugin)
+    .add_plugins(seattle_viewer::tree_canopy::TreeCanopyPlugin)
     .add_plugins(seattle_viewer::traffic_seattle::TrafficPlugin)
     .add_plugins(seattle_viewer::facade::FacadePlugin)
     .add_plugins(seattle_viewer::interior::InteriorPlugin)
@@ -631,6 +633,7 @@ fn main() {
         )
             .chain(),
     )
+    .add_systems(Update, update_tree_toggles)
     .add_systems(Update, update_controls_text.after(fly_camera_system))
     .add_systems(Update, (setup_road_materials, update_road_colors))
     .add_systems(

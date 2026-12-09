@@ -1,74 +1,270 @@
-//! Chlorophyll-inspired far-canopy voxel proxies for Seattle (iteration C1).
+//! Chlorophyll-inspired far-canopy voxel proxies for Seattle (C1).
 //!
-//! The Chlorophyll Engine demoed 10M trees over 15 km² by streaming distant
-//! land as aggregated voxel proxy tiles instead of individual tree draw
-//! geometry (see `https://github.com/metaphorz/chlorophyll-engine` for an
-//! independent Three.js study of the same methods — read as reference; the
-//! original engine by Toni Macaroni is closed source). Our tree streaming
-//! ends at `UNLOAD_M` (1050 m): beyond that the hillsides go bare and the
-//! "carpet of lights" residential spec breaks. This module keeps the far
-//! ring covered without per-tree entities:
+//! Real streamed trees stop at `UNLOAD_M` (1050 m); beyond that the PNW
+//! residential hillsides would go bald. This module keeps the far ring covered
+//! without per-tree entities:
 //!
-//! - Space is tiled at `TILE_M` (140 m, the Chlorophyll tile size).
-//! - A camera sliding window of tiles between `RING_MIN_M` and `RING_MAX_M`
-//!   is maintained; each tile's records are read once from the existing
-//!   `seattle_trees.bin` dataset and aggregated into per-column canopy
-//!   occupancy: the tallest tree height and the dominant species palette.
-//! - A column is ONE instanced box (green canopy + brown trunk band): no
-//!   leaf cards, no wind, no shadows. Columns are budgeted (`COLUMN_CAP`)
-//!   and evicted when the camera leaves `RING_MIN_M`, so a supersonic pose
-//!   jump can never accumulate unbounded entities.
-//!
-//! All behaviour is gated:
-//! - `TREES_PROXY_OFF=1` disables the system entirely (rollback path).
-//! - `TREES_PROXY_TILES=<>` overrides the number of sliding tiles kept live.
+//! - `scripts/tree_canopy_build.py` precomputes `seattle_canopy.bin`: 140 m
+//!   tiles, 16 x 16 columns (8.75 m cells), tallest-tree height + species per
+//!   occupied cell. The runtime decodes that file ONCE at startup and never
+//!   re-reads the tree dataset or re-aggregates per frame.
+//! - A camera sliding window owns the annulus `[RING_MIN_M, RING_MAX_M]`.
+//!   Columns are one instanced cuboid (one shared mesh, one material per
+//!   species): static, no cards, no wind, no shadow casting, no emissive.
+//! - A hard `COLUMN_CAP` bounds live columns. On cap pressure the farthest
+//!   tile is dropped (and logged), never a silent skip.
+//! - Evictions go through a bounded despawn queue, so a supersonic pose jump
+//!   cannot stall the frame or leak entities.
+//! - `TREES_PROXY_OFF=1`, `TREES_OFF=1` and `Trees.disabled` all disable the
+//!   proxies; the stationing-panel checkbox toggles the same state live.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::camera::FlyCamera;
 use crate::citypack::STREAM_WORLD_OFFSET;
 use crate::geology::{Geology, s2_enabled};
-use crate::trees::TreeDataset;
+use crate::trees::Trees;
 
 pub const TILE_M: f32 = 140.0;
-/// Inner edge of the proxy ring: at or below the tree unload radius the real
-/// streamed trees own the world; the proxy starts where they end.
+/// Inner edge of the proxy ring: real streamed trees own everything inside.
 pub const RING_MIN_M: f32 = 1080.0;
 /// Outer edge: beyond the far ring the horizon terrain carries the view.
 pub const RING_MAX_M: f32 = 6000.0;
-/// Upper bound on live columns across all tiles; the realistic worst case
-/// (dense canopy tiles fully surrounding the camera) is far below this.
+/// Tolerance used when testing the outer edge of the ring (half a tile).
+pub const RING_PAD_M: f32 = TILE_M * 0.5;
+/// Hard cap on live columns across all resident tiles.
 pub const COLUMN_CAP: usize = 24_000;
-/// Boxes per tile: the occupancy grid is 16 x 16 columns, each 8.75 m.
 pub const TILE_COLS: usize = 16;
+pub const CELL_M: f32 = TILE_M / TILE_COLS as f32;
+const TILE_CM: i64 = 14_000;
+const HEADER_BYTES: usize = 24;
+const COLUMN_STRIDE: usize = 5;
+const CANOPY_PATH: &str = "assets/datasets/seattle_canopy.bin";
+const DESPAWN_PER_FRAME: usize = 512;
+const TELEMETRY_SECS: f32 = 5.0;
+/// A column is narrower than its cell so the far ring reads as clumps, not a
+/// continuous wall of boxes.
+const COLUMN_WIDTH: f32 = CELL_M * 0.62;
+const COLUMN_SINK_M: f32 = 0.2;
+const SPECIES_COUNT: usize = 6;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Near-field palette, in linear RGB (the same values the tree meshes bake into
+/// vertex colours). The far columns therefore read as the same forest.
+const CANOPY_COLORS: [[f32; 3]; SPECIES_COUNT] = [
+    [0.055, 0.140, 0.065], // douglas_fir
+    [0.045, 0.115, 0.060], // western_red_cedar
+    [0.100, 0.220, 0.075], // bigleaf_maple
+    [0.140, 0.240, 0.090], // pacific_madrone
+    [0.200, 0.240, 0.110], // cherry
+    [0.130, 0.230, 0.080], // london_plane
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TileKey {
     pub x: i32,
     pub z: i32,
 }
 
-/// One aggregated canopy column: an evergreen silhouette standing in for
-/// every real tree inside its cell.
+/// One precomputed column record from CANO v1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CanopyRecord {
+    pub col_x: u8,
+    pub col_z: u8,
+    pub height_cm: u16,
+    pub species: u8,
+}
+
+/// The decoded `seattle_canopy.bin`, cached once at startup.
+#[derive(Resource)]
+pub struct CanopyDataset {
+    tiles: HashMap<TileKey, Vec<CanopyRecord>>,
+    columns: usize,
+}
+
+impl CanopyDataset {
+    pub fn open_asset() -> std::io::Result<Self> {
+        Self::from_bytes(crate::webassets::bytes(CANOPY_PATH))
+    }
+
+    pub fn open(path: impl AsRef<Path>) -> std::io::Result<Self> {
+        Self::from_bytes(std::fs::read(path)?)
+    }
+
+    pub fn from_bytes(bytes: Vec<u8>) -> std::io::Result<Self> {
+        if bytes.len() < HEADER_BYTES || &bytes[0..4] != b"CANO" {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "bad canopy magic",
+            ));
+        }
+        let read_u16 = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        let read_u32 = |at: usize| {
+            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+        };
+        let version = read_u16(4);
+        let tile_cm = read_u16(6);
+        let cols = bytes[8];
+        let stride = bytes[9];
+        let tile_count = read_u32(10) as usize;
+        let column_count = read_u32(14) as usize;
+        let header_bytes = read_u32(18) as usize;
+        if version != 1
+            || tile_cm as i64 != TILE_CM
+            || cols as usize != TILE_COLS
+            || stride as usize != COLUMN_STRIDE
+            || header_bytes != HEADER_BYTES
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "unsupported canopy layout",
+            ));
+        }
+        let expect = HEADER_BYTES + tile_count * 16 + column_count * COLUMN_STRIDE;
+        if bytes.len() != expect {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "canopy payload size mismatch",
+            ));
+        }
+        let columns_base = HEADER_BYTES + tile_count * 16;
+        let mut tiles = HashMap::with_capacity(tile_count);
+        let mut summed = 0usize;
+        for index in 0..tile_count {
+            let at = HEADER_BYTES + index * 16;
+            let x = i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            let z = i32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
+            let first = read_u32(at + 8) as usize;
+            let count = read_u32(at + 12) as usize;
+            let base = columns_base + first * COLUMN_STRIDE;
+            let end = base + count * COLUMN_STRIDE;
+            if end > bytes.len() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "canopy tile columns truncated",
+                ));
+            }
+            let mut records = Vec::with_capacity(count);
+            for col in 0..count {
+                let at = base + col * COLUMN_STRIDE;
+                let col_x = bytes[at];
+                let col_z = bytes[at + 1];
+                let height_cm = read_u16(at + 2);
+                let species = bytes[at + 4];
+                if col_x as usize >= TILE_COLS
+                    || col_z as usize >= TILE_COLS
+                    || height_cm == 0
+                    || species as usize >= SPECIES_COUNT
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "canopy column out of range",
+                    ));
+                }
+                records.push(CanopyRecord {
+                    col_x,
+                    col_z,
+                    height_cm,
+                    species,
+                });
+            }
+            summed += records.len();
+            if tiles.insert(TileKey { x, z }, records).is_some() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "duplicate canopy tile",
+                ));
+            }
+        }
+        if summed != column_count {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "canopy column accounting mismatch",
+            ));
+        }
+        Ok(Self {
+            tiles,
+            columns: summed,
+        })
+    }
+
+    pub fn tile(&self, key: TileKey) -> Option<&[CanopyRecord]> {
+        self.tiles.get(&key).map(Vec::as_slice)
+    }
+
+    pub fn tiles(&self) -> impl Iterator<Item = (TileKey, &[CanopyRecord])> {
+        self.tiles
+            .iter()
+            .map(|(key, records)| (*key, records.as_slice()))
+    }
+
+    pub fn tile_count(&self) -> usize {
+        self.tiles.len()
+    }
+
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+/// One live proxy column entity (static; the tile key is for accounting).
 #[derive(Component)]
 pub struct CanopyColumn {
     pub tile: TileKey,
 }
 
-#[derive(Resource, Default)]
+struct TileState {
+    entities: Vec<Entity>,
+    columns: usize,
+}
+
+#[derive(Resource)]
+pub struct TreeCanopyAssets {
+    mesh: Handle<Mesh>,
+    materials: [Handle<StandardMaterial>; SPECIES_COUNT],
+}
+
+#[derive(Resource)]
 pub struct TreeCanopy {
-    pub tiles: HashMap<TileKey, Vec<Entity>>,
+    tiles: HashMap<TileKey, TileState>,
     pub columns: usize,
     pub peak_columns: usize,
-    pub last_column_evict_secs: f32,
-    disabled: bool,
+    pub user_enabled: bool,
+    pub hard_off: bool,
+    pub cap_drops: usize,
+    pub failed: bool,
+    last_telemetry: f32,
+    despawn_queue: VecDeque<Entity>,
+}
+
+impl Default for TreeCanopy {
+    fn default() -> Self {
+        Self {
+            tiles: HashMap::new(),
+            columns: 0,
+            peak_columns: 0,
+            user_enabled: true,
+            hard_off: false,
+            cap_drops: 0,
+            failed: false,
+            last_telemetry: 0.0,
+            despawn_queue: VecDeque::new(),
+        }
+    }
 }
 
 impl TreeCanopy {
-    fn disabled(&self) -> bool {
-        self.disabled
+    /// The checkbox state the HUD shows. `Trees.disabled` is applied by the
+    /// systems and the HUD label; this covers the canopy's own switches.
+    pub fn active(&self) -> bool {
+        !self.failed && !self.hard_off && self.user_enabled && s2_enabled()
+    }
+
+    pub fn tile_count(&self) -> usize {
+        self.tiles.len()
     }
 }
 
@@ -76,263 +272,326 @@ pub struct TreeCanopyPlugin;
 
 impl Plugin for TreeCanopyPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, canopy_setup).add_systems(
-            Update,
-            (canopy_ring_update, canopy_telemetry),
-        );
+        app.add_systems(Startup, canopy_setup)
+            .add_systems(Update, canopy_telemetry)
+            .add_systems(
+                Update,
+                (canopy_despawn, canopy_ring)
+                    .chain()
+                    .after(canopy_telemetry),
+            );
     }
 }
 
-fn canopy_setup(mut commands: Commands) {
-    let disabled =
-        std::env::var_os("TREES_PROXY_OFF").is_some() || std::env::var_os("TREES_OFF").is_some();
+fn canopy_setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if !s2_enabled() {
+        return;
+    }
+    let dataset = match CanopyDataset::open_asset() {
+        Ok(dataset) => dataset,
+        Err(error) => {
+            warn!("TREES PROXY: canopy dataset unavailable: {error}");
+            commands.insert_resource(TreeCanopy {
+                failed: true,
+                ..default()
+            });
+            return;
+        }
+    };
+    let mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let materials = std::array::from_fn(|index| {
+        let color = CANOPY_COLORS[index];
+        materials.add(StandardMaterial {
+            base_color: Color::linear_rgb(color[0], color[1], color[2]),
+            perceptual_roughness: 0.98,
+            metallic: 0.0,
+            ..default()
+        })
+    });
+    commands.insert_resource(TreeCanopyAssets { mesh, materials });
     commands.insert_resource(TreeCanopy {
-        disabled,
+        hard_off: std::env::var_os("TREES_PROXY_OFF").is_some()
+            || std::env::var_os("TREES_OFF").is_some(),
         ..default()
     });
+    info!(
+        "TREES PROXY: canopy {} tiles / {} columns cached",
+        dataset.tile_count(),
+        dataset.columns()
+    );
+    commands.insert_resource(dataset);
 }
 
-/// Tile keys intersecting the annulus [RING_MIN_M, RING_MAX_M] around the
-/// camera. Iterates the tile AABB ring by ring so the loop is bounded by
-/// ring tiles, not the whole map.
+/// Tile centre in pack-relative metres (x/z, not world + STREAM_WORLD_OFFSET).
+pub fn tile_center(key: TileKey) -> [f32; 2] {
+    [
+        key.x as f32 * TILE_M + TILE_M * 0.5,
+        key.z as f32 * TILE_M + TILE_M * 0.5,
+    ]
+}
+
+pub fn tile_distance(key: TileKey, center: [f32; 2]) -> f32 {
+    let [x, z] = tile_center(key);
+    (x - center[0]).hypot(z - center[1])
+}
+
+/// Tile keys whose centres fall in the proxy annulus. The inner edge is strict:
+/// no tile below `RING_MIN_M` may be represented here. The outer edge allows
+/// `RING_PAD_M` of padding so the horizon edge is not visibly clipped.
 pub fn ring_tiles(center: [f32; 2]) -> Vec<TileKey> {
-    let cap = (RING_MAX_M / TILE_M).ceil() as i32;
-    let min_ring = (RING_MIN_M / TILE_M).floor() as i32;
+    let cap = ((RING_MAX_M + RING_PAD_M) / TILE_M).ceil() as i32;
     let cx = (center[0] / TILE_M).floor() as i32;
     let cz = (center[1] / TILE_M).floor() as i32;
     let mut out = Vec::new();
     for dx in -cap..=cap {
         for dz in -cap..=cap {
-            let ring = dx.abs().max(dz.abs());
-            if ring < min_ring {
-                continue;
-            }
-            // Tile nearest-point distance test against the annulus.
-            let tile_center_x = (cx + dx) as f32 * TILE_M + TILE_M * 0.5;
-            let tile_center_z = (cz + dz) as f32 * TILE_M + TILE_M * 0.5;
-            let dist = (tile_center_x - center[0]).hypot(tile_center_z - center[1]);
-            // Accept tiles whose centres fall in the ring, padded by half a
-            // tile diagonal so boundary tiles enter one tile early.
-            if dist < RING_MAX_M + TILE_M * 0.71 && dist > RING_MIN_M - TILE_M * 0.71 {
-                out.push(TileKey { x: cx + dx, z: cz + dz });
+            let key = TileKey {
+                x: cx + dx,
+                z: cz + dz,
+            };
+            let distance = tile_distance(key, center);
+            if (RING_MIN_M..=RING_MAX_M + RING_PAD_M).contains(&distance) {
+                out.push(key);
             }
         }
     }
     out
 }
 
-/// Aggregate a tile's records into one column entity per occupied cell.
-/// Cell occupancy uses the tallest record's height; species majority picks
-/// the canopy tint so fir/cedar ridges read darker than maple stands.
-fn build_tile(
-    commands: &mut Commands,
-    dataset: &TreeDataset,
-    geology: &Geology,
-    material: &Handle<StandardMaterial>,
-    tile: TileKey,
-) -> Vec<Entity> {
-    let mut columns: HashMap<(u8, u8), Vec<(f32, f32, f32)>> = HashMap::new();
-    let _ = &mut columns;
-    // Iterate every neighborhood chunk once and keep the records that fall
-    // inside this tile. The dataset is 3.6 MB in memory; a full sweep per
-    // new tile is fine (measured below, telemetry tracks worst-case ms).
-    let mut tallest: HashMap<(u8, u8), (f32, [u8; 2])> = HashMap::new();
-    for (node_index, (offset, count)) in dataset.directory_iter() {
-        if count == 0 {
-            continue;
-        }
-        let center = geology.pack.nodes[node_index].center;
-        // Cheap reject: chunk centre outside tile + 1 km.
-        if (center[0] - tile_center(tile).0).abs() > 1024.0
-            || (center[1] - tile_center(tile).1).abs() > 1024.0
-        {
-            continue;
-        }
-        for record in dataset.read_chunk(node_index, center) {
-            let tx = (record.x / TILE_M).floor() as i32;
-            let tz = (record.z / TILE_M).floor() as i32;
-            if tx != tile.x || tz != tile.z {
-                continue;
-            }
-            let col = (
-                ((record.x - tile_origin(tile).0) / (TILE_M / TILE_COLS as f32))
-                    .floor()
-                    .rem_euclid(TILE_COLS as i32) as u8,
-                ((record.z - tile_origin(tile).1) / (TILE_M / TILE_COLS as f32))
-                    .floor()
-                    .rem_euclid(TILE_COLS as i32) as u8,
-            );
-            let species_pair = [record.species, record.tint];
-            let entry = tallest.entry(col).or_insert((0.0, species_pair));
-            if record.height > entry.0 {
-                *entry = (record.height, species_pair);
-            }
-        }
+/// Pure cap planner. Returns the live tiles to drop (farthest first) and
+/// whether the new tile fits under `COLUMN_CAP`. The runtime and the tests use
+/// this same function, so the cap rule is not reimplemented in a test.
+pub fn cap_plan(
+    live: &HashMap<TileKey, usize>,
+    tile_columns: usize,
+    center: [f32; 2],
+) -> (Vec<TileKey>, bool) {
+    if tile_columns > COLUMN_CAP {
+        return (Vec::new(), false);
     }
-    if tallest.is_empty() {
-        return Vec::new();
+    let used: usize = live.values().sum();
+    if used + tile_columns <= COLUMN_CAP {
+        return (Vec::new(), true);
     }
-    // Spawn one box per occupied cell. Height = tallest tree + trunk share.
-    let mut entities = Vec::with_capacity(tallest.len());
-    for ((cx, cz), (height, _species)) in tallest {
-        let x = tile_origin(tile).0 + (cx as f32 + 0.5) * TILE_M / TILE_COLS as f32;
-        let z = tile_origin(tile).1 + (cz as f32 + 0.5) * TILE_M / TILE_COLS as f32;
-        let ground = geology.dem.height(x, z);
-        let canopy_h = (height * 0.78).max(6.0);
-        let trunk_h = (height * 0.22).max(2.0);
-        let entity = commands
-            .spawn((
-                crate::trees::CanopyProxyMarker,
-                CanopyColumn { tile },
-                Mesh3d(default()),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(Vec3::new(
-                    x + STREAM_WORLD_OFFSET,
-                    ground + trunk_h + canopy_h * 0.5,
-                    z,
-                ))
-                .with_scale(Vec3::new(TILE_M / TILE_COLS as f32 * 0.72, canopy_h, TILE_M / TILE_COLS as f32 * 0.72)),
-            ))
-            .id();
-        entities.push(entity);
+    let mut farthest: Vec<(f32, TileKey, usize)> = live
+        .iter()
+        .map(|(key, columns)| (tile_distance(*key, center), *key, *columns))
+        .collect();
+    farthest.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut remaining = used;
+    let mut dropped = Vec::new();
+    for (_distance, key, columns) in farthest {
+        if remaining + tile_columns <= COLUMN_CAP {
+            break;
+        }
+        remaining -= columns;
+        dropped.push(key);
     }
-    entities
+    (dropped, remaining + tile_columns <= COLUMN_CAP)
 }
 
-fn tile_origin(tile: TileKey) -> (f32, f32) {
-    (tile.x as f32 * TILE_M, tile.z as f32 * TILE_M)
+fn evict_tile(canopy: &mut TreeCanopy, key: TileKey) {
+    if let Some(state) = canopy.tiles.remove(&key) {
+        canopy.columns = canopy.columns.saturating_sub(state.columns);
+        canopy.despawn_queue.extend(state.entities);
+    }
 }
 
-fn tile_center(tile: TileKey) -> (f32, f32) {
-    (
-        tile.x as f32 * TILE_M + TILE_M * 0.5,
-        tile.z as f32 * TILE_M + TILE_M * 0.5,
-    )
+fn evict_all(canopy: &mut TreeCanopy) {
+    let keys: Vec<TileKey> = canopy.tiles.keys().copied().collect();
+    for key in keys {
+        evict_tile(canopy, key);
+    }
 }
 
-fn canopy_ring_update(world: &mut World) {
-    let Some(canopy) = world.get_resource::<TreeCanopy>() else {
+fn canopy_despawn(mut commands: Commands, mut canopy: Option<ResMut<TreeCanopy>>) {
+    let Some(canopy) = canopy.as_mut() else {
         return;
     };
-    if !s2_enabled() || canopy.disabled() {
+    for _ in 0..DESPAWN_PER_FRAME {
+        let Some(entity) = canopy.despawn_queue.pop_front() else {
+            break;
+        };
+        commands.entity(entity).despawn();
+    }
+}
+
+fn canopy_ring(
+    mut commands: Commands,
+    mut canopy: Option<ResMut<TreeCanopy>>,
+    dataset: Option<Res<CanopyDataset>>,
+    assets: Option<Res<TreeCanopyAssets>>,
+    geology: Option<Res<Geology>>,
+    trees: Option<Res<Trees>>,
+    camera: Single<&Transform, With<FlyCamera>>,
+) {
+    let Some(canopy) = canopy.as_mut() else {
+        return;
+    };
+    if canopy.failed || !s2_enabled() {
         return;
     }
-    let Some(dataset) = world.get_resource::<TreeDataset>() else {
+    let env_off =
+        std::env::var_os("TREES_PROXY_OFF").is_some() || std::env::var_os("TREES_OFF").is_some();
+    let trees_off = trees.as_ref().map(|trees| trees.disabled).unwrap_or(false);
+    canopy.hard_off = env_off || trees_off;
+    if canopy.hard_off || !canopy.user_enabled {
+        if !canopy.tiles.is_empty() {
+            evict_all(canopy);
+        }
         return;
-    };
-    let Some(geology) = world.get_resource::<Geology>() else {
-        return;
-    };
-    let Ok(camera) = world
-        .query_filtered::<&Transform, With<FlyCamera>>()
-        .single(world)
-    else {
+    }
+    let (Some(dataset), Some(assets), Some(geology)) = (dataset, assets, geology) else {
         return;
     };
     let center = [
         camera.translation.x - STREAM_WORLD_OFFSET,
         camera.translation.z,
     ];
-    let Some(material) = world
-        .get_resource::<crate::trees::TreeCanopyMaterial>()
-        .map(|m| m.0.clone())
-    else {
-        return;
-    };
-    let mut commands = world.commands();
-    // Evict tiles that fell out of the ring.
-    let mut evicted: Vec<TileKey> = Vec::new();
-    {
-        let canopy = world.resource::<TreeCanopy>();
-        for tile in canopy.tiles.keys() {
-            let (tx, tz) = tile_center(*tile);
-            let dist = (tx - center[0]).hypot(tz - center[1]);
-            if dist > RING_MAX_M + TILE_M {
-                evicted.push(*tile);
-            }
-        }
+    // Evict tiles that left the annulus. The inner edge is strict: a tile that
+    // falls inside RING_MIN_M belongs to the real tree streamer again.
+    let leaving: Vec<TileKey> = canopy
+        .tiles
+        .keys()
+        .copied()
+        .filter(|key| {
+            let distance = tile_distance(*key, center);
+            distance < RING_MIN_M || distance > RING_MAX_M + TILE_M
+        })
+        .collect();
+    for key in leaving {
+        evict_tile(canopy, key);
     }
-    for tile in evicted {
-        let Some(entities) = world.resource::<TreeCanopy>().tiles.remove(&tile) else {
+    // Admit exactly one nearest missing tile this frame.
+    let mut best: Option<(f32, TileKey)> = None;
+    for key in ring_tiles(center) {
+        if canopy.tiles.contains_key(&key) {
+            continue;
+        }
+        let Some(records) = dataset.tile(key) else {
             continue;
         };
-        for entity in entities {
-            commands.entity(entity).despawn();
+        if records.is_empty() {
+            continue;
+        }
+        let distance = tile_distance(key, center);
+        if best.is_none_or(|(best_distance, best_key)| {
+            distance < best_distance || (distance == best_distance && key < best_key)
+        }) {
+            best = Some((distance, key));
         }
     }
-    // Load missing ring tiles, one per frame, under the column cap.
-    let wanted = ring_tiles(center);
-    let mut loaded_keys: Vec<TileKey> = Vec::new();
-    {
-        let canopy = world.resource::<TreeCanopy>();
-        for tile in &wanted {
-            if !canopy.tiles.contains_key(tile) {
-                loaded_keys.push(*tile);
-            }
-        }
+    let Some((_distance, key)) = best else {
+        return;
+    };
+    let Some(records) = dataset.tile(key) else {
+        return;
+    };
+    let tile_columns = records.len();
+    if tile_columns == 0 {
+        return;
     }
-    let budget_left = COLUMN_CAP.saturating_sub(world.resource::<TreeCanopy>().columns);
-    if let Some(tile) = loaded_keys.first().copied() {
-        let entities = build_tile(&mut commands, dataset, geology, &material, tile);
-        let count = entities.len();
-        let columns = count.min(budget_left);
-        let entities = if count > budget_left {
-            // Over cap: despawn the overflow rather than exceed the budget.
-            for entity in &entities[budget_left..] {
-                commands.entity(*entity).despawn();
-            }
-            entities[..budget_left].to_vec()
-        } else {
-            entities
-        };
-        let len = entities.len();
-        let mut canopy = world.resource_mut::<TreeCanopy>();
-        canopy.tiles.insert(tile, entities);
-        canopy.columns += len;
-        canopy.peak_columns = canopy.peak_columns.max(canopy.columns);
+    let live: HashMap<TileKey, usize> = canopy
+        .tiles
+        .iter()
+        .map(|(key, state)| (*key, state.columns))
+        .collect();
+    let (drops, fits) = if canopy.columns + tile_columns > COLUMN_CAP {
+        cap_plan(&live, tile_columns, center)
+    } else {
+        (Vec::new(), true)
+    };
+    if !drops.is_empty() {
+        canopy.cap_drops += drops.len();
+        warn!(
+            "TREES PROXY: cap pressure — dropping {} farthest tile(s) for {:?} ({} columns)",
+            drops.len(),
+            key,
+            tile_columns
+        );
     }
-    let _ = &mut loaded_keys;
-    {
-        let count: usize = world.resource::<TreeCanopy>().columns;
-        if count == 0 {
-            // Recount defensively on the first telemetry pass.
-            let mut canopy = world.resource_mut::<TreeCanopy>();
-            canopy.columns = canopy.tiles.values().map(Vec::len).sum();
-        }
+    for drop in drops {
+        evict_tile(canopy, drop);
     }
+    if !fits {
+        warn!(
+            "TREES PROXY: tile {:?} ({} columns) does not fit under COLUMN_CAP",
+            key, tile_columns
+        );
+        return;
+    }
+    let mut entities = Vec::with_capacity(tile_columns);
+    for record in records {
+        let world_x = key.x as f32 * TILE_M + (record.col_x as f32 + 0.5) * CELL_M;
+        let world_z = key.z as f32 * TILE_M + (record.col_z as f32 + 0.5) * CELL_M;
+        let ground = geology.dem.height(world_x, world_z);
+        let height = (record.height_cm as f32 / 100.0).max(2.0);
+        let material = assets.materials[(record.species as usize).min(SPECIES_COUNT - 1)].clone();
+        let entity = commands
+            .spawn((
+                CanopyColumn { tile: key },
+                Mesh3d(assets.mesh.clone()),
+                MeshMaterial3d(material),
+                Transform::from_xyz(
+                    world_x + STREAM_WORLD_OFFSET,
+                    ground + height * 0.5 - COLUMN_SINK_M,
+                    world_z,
+                )
+                .with_scale(Vec3::new(COLUMN_WIDTH, height, COLUMN_WIDTH)),
+                NotShadowCaster,
+                Name::new("canopy proxy"),
+            ))
+            .id();
+        entities.push(entity);
+    }
+    canopy.columns += entities.len();
+    canopy.peak_columns = canopy.peak_columns.max(canopy.columns);
+    canopy.tiles.insert(
+        key,
+        TileState {
+            entities,
+            columns: tile_columns,
+        },
+    );
 }
 
 fn canopy_telemetry(
     time: Res<Time>,
     mut canopy: Option<ResMut<TreeCanopy>>,
-    query: Query<With<CanopyColumn>>,
+    query: Query<&CanopyColumn>,
 ) {
     let Some(canopy) = canopy.as_mut() else {
         return;
     };
-    if canopy.disabled() {
+    if canopy.failed {
         return;
     }
     let now = time.elapsed_secs();
-    if now - canopy.last_column_evict_secs < 5.0 {
+    if now - canopy.last_telemetry < TELEMETRY_SECS {
         return;
     }
-    canopy.last_column_evict_secs = now;
+    canopy.last_telemetry = now;
+    if !canopy.active() {
+        return;
+    }
     let live = query.iter().count();
-    let tracked = canopy.tiles.values().map(Vec::len).sum::<usize>();
-    if live != tracked {
+    let expected = canopy.columns + canopy.despawn_queue.len();
+    if live != expected {
         warn!(
-            "TREES PROXY: entity drift live={live} tracked={tracked}; reconciling"
+            "TREES PROXY: entity drift live={live} tracked={} queued={}; reconciling",
+            canopy.columns,
+            canopy.despawn_queue.len()
         );
-        canopy.columns = live;
-        // Drop stale tracking entries; the ring pass will rebuild them.
-        canopy.tiles.retain(|_, entities| !entities.is_empty());
-        canopy.tiles.clear();
+        canopy.columns = live.saturating_sub(canopy.despawn_queue.len());
     }
     info!(
         "TREES PROXY: tiles={} columns={} peak={}",
         canopy.tiles.len(),
-        live,
+        canopy.columns,
         canopy.peak_columns
     );
 }

@@ -29,6 +29,14 @@ pub const LOD_NEAR_M: f32 = 80.0;
 pub const LOD_MID_M: f32 = 180.0;
 const LOD_TICK_SECS: f32 = 0.3;
 
+/// Screen-footprint LOD thresholds, in projected pixels. Tuned against the
+/// default 70° camera and a 900 px viewport: a ~12 m tree crosses 90 px at
+/// ~96 m and 24 px at ~321 m, i.e. the classifier promotes detail farther out
+/// than the fixed 80 m / 180 m distance ladder instead of losing it. These are
+/// the tuning knobs for the capture pass; the C2 views make the curve visible.
+pub const LOD_NEAR_PX: f32 = 90.0;
+pub const LOD_MID_PX: f32 = 24.0;
+
 /// Shared foliage palette: still one material and one mesh per (species, tint,
 /// LOD), but twelve dark, seeded steps so neighbouring trees differ. The player
 /// asked for darker and varied; no unique meshes and no baking.
@@ -51,6 +59,10 @@ pub struct TreeRecord {
     pub species: u8,
     pub tint: u8,
     pub regime: u8,
+    /// Raw decimetre offsets in the chunk. The canopy precompute and its parity
+    /// test use these to split tiles in exact integer centimetres.
+    pub qx: i16,
+    pub qz: i16,
 }
 
 #[derive(Resource)]
@@ -142,6 +154,8 @@ impl TreeDataset {
                 species: self.bytes[at + 6],
                 tint: self.bytes[at + 7],
                 regime: self.bytes[at + 8],
+                qx,
+                qz,
             });
             at += 10;
         }
@@ -153,6 +167,33 @@ pub fn lod_for(distance: f32) -> u8 {
     if distance < LOD_NEAR_M {
         0
     } else if distance < LOD_MID_M {
+        1
+    } else {
+        2
+    }
+}
+
+/// Projected pixel height of a tree at a distance, for a vertical FOV and a
+/// viewport height. This is the screen-footprint classifier's only input.
+pub fn projected_px(height_m: f32, distance_m: f32, fov_y: f32, viewport_h: f32) -> f32 {
+    if height_m <= 0.0 || distance_m <= 0.0 || viewport_h <= 0.0 || fov_y <= 0.0 {
+        return 0.0;
+    }
+    let fov = fov_y.min(std::f32::consts::PI - 0.001);
+    let focal = viewport_h / (2.0 * (fov * 0.5).tan());
+    height_m / distance_m * focal
+}
+
+/// Footprint LOD: near/mid/far by projected pixel height, not fixed metres.
+/// At equal distance a narrower FOV enlarges the tree and can only promote it.
+pub fn lod_for_footprint(height_m: f32, distance_m: f32, fov_y: f32, viewport_h: f32) -> u8 {
+    if distance_m <= 0.01 {
+        return 0;
+    }
+    let px = projected_px(height_m, distance_m, fov_y, viewport_h);
+    if px >= LOD_NEAR_PX {
+        0
+    } else if px >= LOD_MID_PX {
         1
     } else {
         2
@@ -197,6 +238,9 @@ pub struct Trees {
     pub composition_reported: bool,
     pub last_lod: f32,
     pub disabled: bool,
+    /// Screen-footprint classification (`TREES_FOOTPRINT_LOD=1` or the HUD
+    /// checkbox). Default OFF this iteration; `lod_for` remains the default.
+    pub footprint_lod: bool,
 }
 
 pub struct TreesPlugin;
@@ -256,6 +300,7 @@ fn setup_trees(
     });
     commands.insert_resource(Trees {
         disabled: std::env::var_os("TREES_OFF").is_some(),
+        footprint_lod: std::env::var_os("TREES_FOOTPRINT_LOD").is_some(),
         ..default()
     });
     commands.init_resource::<TreeCaptureState>();
@@ -581,17 +626,8 @@ fn spawn_records(world: &mut World, node: usize, records: &[TreeRecord]) {
         let tint = ((hash01_pos(record.x, record.z) * TINT_COUNT as f32) as u8).min(TINT_COUNT - 1);
         // Evergreen truth: the SDOT composition is mixed, but the Sound reads as
         // conifer. Re-weight to >=85 % conifer (fir/cedar) by position hash;
-        // deciduous survives as a minority.
-        let roll = hash01_pos(record.z, record.x);
-        let species = if roll < 0.85 {
-            if hash01_pos(record.x + 13.0, record.z - 7.0) < 0.6 {
-                0
-            } else {
-                1
-            }
-        } else {
-            record.species.max(2)
-        };
+        // deciduous survives as a minority. Same function as the canopy build.
+        let species = canopy_species(record.x, record.z, record.species);
         let mesh = world.resource::<TreeAssets>().mesh(species, tint, lod);
         let material = world.resource::<TreeAssets>().material.clone();
         let entity = world
@@ -652,6 +688,24 @@ fn hash01_pos(x: f32, z: f32) -> f32 {
     value = value.wrapping_mul(0x7FEB_352D);
     value ^= value >> 15;
     (value & 0x00FF_FFFF) as f32 / 16_777_216.0
+}
+
+/// The evergreen re-weight shared by the near-field spawn path and the canopy
+/// precompute (`scripts/tree_canopy_build.py` ports this byte-for-byte): at
+/// least 85 % of rolls become conifer (fir 60 % / cedar 40 %), and the rest
+/// keep their record species, clamped to the deciduous/ornamental half of the
+/// palette.
+pub fn canopy_species(x: f32, z: f32, record_species: u8) -> u8 {
+    let roll = hash01_pos(z, x);
+    if roll < 0.85 {
+        if hash01_pos(x + 13.0, z - 7.0) < 0.6 {
+            0
+        } else {
+            1
+        }
+    } else {
+        record_species.max(2)
+    }
 }
 
 struct TreePose {
@@ -844,7 +898,7 @@ struct TreeCaptureState {
 
 fn tree_lod_update(
     time: Res<Time>,
-    camera: Single<&Transform, With<FlyCamera>>,
+    camera: Single<(&Transform, &Projection, &Camera), With<FlyCamera>>,
     assets: Option<Res<TreeAssets>>,
     mut trees: Option<ResMut<Trees>>,
     mut query: Query<(&Transform, &mut Mesh3d, &mut TreeVisual)>,
@@ -863,12 +917,36 @@ fn tree_lod_update(
     let Some(assets) = assets else {
         return;
     };
-    let camera = camera.translation;
+    let (camera_transform, projection, camera) = camera.into_inner();
+    let camera_pos = camera_transform.translation;
+    let footprint = trees.footprint_lod;
+    let (fov_y, viewport_h) = match projection {
+        Projection::Perspective(perspective) => (
+            perspective.fov,
+            camera
+                .logical_viewport_size()
+                .map(|size| size.y)
+                .unwrap_or(900.0),
+        ),
+        _ => (70f32.to_radians(), 900.0),
+    };
     let mut groups: HashSet<(u8, u8, u8)> = HashSet::new();
     let mut active = 0usize;
     for (transform, mut mesh, mut visual) in &mut query {
-        let distance = transform.translation.truncate().distance(camera.truncate());
-        let lod = lod_for(distance);
+        let distance = transform
+            .translation
+            .truncate()
+            .distance(camera_pos.truncate());
+        let lod = if footprint {
+            lod_for_footprint(
+                transform.scale.y.max(0.1),
+                transform.translation.distance(camera_pos).max(0.1),
+                fov_y,
+                viewport_h,
+            )
+        } else {
+            lod_for(distance)
+        };
         groups.insert((visual.species, visual.tint, lod));
         if lod != visual.lod {
             mesh.0 = assets.mesh(visual.species, visual.tint, lod);
