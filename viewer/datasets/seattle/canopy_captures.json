@@ -1,0 +1,12 @@
+{
+  "captures": [
+    "canopy_ballard_aerial.png",
+    "canopy_carpet_night.png",
+    "canopy_seam_dusk.png",
+    "canopy_lod_off.png",
+    "canopy_lod_on.png",
+    "canopy_ui_check.png"
+  ],
+  "finished": true,
+  "mode": "captures"
+}
