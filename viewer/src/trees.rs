@@ -254,8 +254,8 @@ pub struct Trees {
     pub composition_reported: bool,
     pub last_lod: f32,
     pub disabled: bool,
-    /// Screen-footprint classification (`TREES_FOOTPRINT_LOD=1` or the HUD
-    /// checkbox). Default OFF this iteration; `lod_for` remains the default.
+    /// Screen-footprint classification (default ON; `TREES_FOOTPRINT_LOD=0`
+    /// or the HUD checkbox opts out to the fixed distance ladder).
     pub footprint_lod: bool,
 }
 
@@ -334,7 +334,7 @@ fn setup_trees(
     });
     commands.insert_resource(Trees {
         disabled: std::env::var_os("TREES_OFF").is_some(),
-        footprint_lod: std::env::var_os("TREES_FOOTPRINT_LOD").is_some(),
+        footprint_lod: std::env::var_os("TREES_FOOTPRINT_LOD").is_none_or(|value| value != "0"),
         ..default()
     });
     commands.init_resource::<TreeCaptureState>();

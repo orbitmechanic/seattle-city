@@ -224,7 +224,7 @@ pub fn update_tree_toggles(
                 if canopy_on { "[x]" } else { "[ ]" }
             ),
             TreeToggle::PixelLod => {
-                format!("{} Pixel LOD", if pixel_lod { "[x]" } else { "[ ]" })
+                format!("{} Footprint LOD", if pixel_lod { "[x]" } else { "[ ]" })
             }
         };
     }
@@ -410,7 +410,7 @@ pub fn spawn_ui(mut commands: Commands) {
             })
             .with_children(|row| {
                 tree_toggle_button(row, "Canopy proxies", TreeToggle::Canopy);
-                tree_toggle_button(row, "Pixel LOD", TreeToggle::PixelLod);
+                tree_toggle_button(row, "Footprint LOD", TreeToggle::PixelLod);
             });
             p.spawn(Node {
                 flex_direction: FlexDirection::Row,

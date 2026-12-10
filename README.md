@@ -78,6 +78,18 @@ The cap is applied after boost/analog scaling, so no mode can exceed its stated
 top speed.  Selecting a mode selects its base speed; the top-left status and
 bottom-left help panels show the active mode and cap.
 
+### Tree LOD and canopy light flags
+
+- `TREES_FOOTPRINT_LOD=0` opts out of the default screen-footprint tree LOD and
+  returns to the fixed 80 m / 180 m distance ladder.  The HUD checkbox is
+  **Footprint LOD**; the default is ON.
+- `TREES_LIGHT_BAKE_OFF=1` bypasses the CANO v2 per-tile sky-AO / glow shading
+  and uses the neutral species materials (the C2-equivalent night).
+- `TREES_GLOW_ADDITIVE_OFF=1` keeps the CANO v2 shading but zeroes the additive
+  night emissive term (the C3-equivalent night).  With both this and the bake
+  switch unset, the Beacon night canopy catches the city glow.
+- `TREES_PROXY_OFF=1` or `TREES_OFF=1` disables the far-canopy proxies.
+
 ### Destructible neighborhoods (iteration 17)
 
 The viewer is now a live host for the private `destructibles` subsystem, pinned
