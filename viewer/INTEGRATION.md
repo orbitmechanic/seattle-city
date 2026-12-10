@@ -3125,3 +3125,37 @@ and the V0 next-admit list checked against C1's ring ordering. Full release suit
 shows the debug mesh/material handles applied, and a dedicated tree-pose run fills the frame with the red debug
 tree, but the album pose is not legible. Do not tag `seattle-c2` until the V1/V2 album leg is fixed. The C1
 `tree_lod_update` XY-distance bug is the next suspect for tier mixing.
+
+## C2.1 — scope fixes (canopy-c2, not tagged)
+
+**LOD axes.** `tree_lod_update` and `tree_wind` now use explicit XZ (`xz_distance`), matching
+`spawn_records`; the footprint classifier uses the same horizontal distance. `Vec3::truncate()` is (x, y),
+which had put altitude into every LOD decision. Regression test `overhead_camera_uses_horizontal_distance`
+(ground tree, camera 210 m directly above → near).
+
+**Cap eviction.** The 50 ms {-17,-33}/{-11,-62} churn was re-admission of the tile just dropped: at a
+saturated ring the nearest missing tile is the farthest tile the cap just evicted. Fixes: bulk-drop to
+`COLUMN_CAP - 1000` headroom, a 4 s re-admission cooldown for cap-dropped tiles, a 5 s warning rate limit,
+and drops/events-per-minute telemetry. Cap tests stay green.
+
+Before (old debug log, 90.3 s): **1 052 cap events, 1 117 tiles → 699 events/min, 742 tiles/min**.
+After (steady cap, 23k columns): **83–96 events/min, ~3 100–3 500 tiles/min** — events down ~8×; the headroom
+drops more tiles per event (bulk) instead of one-for-one churn.
+
+**Album retake.** V2 at 100 m over the Wallingford treed slope (red near / yellow mid / blue far); V1 at 40 m
+near the 1050 m boundary (green <850 / yellow <1050 / violet beyond); V0 ring at Ballard aerial; seam at
+altitude. All four are **1440×900** (window forced and verified before *every* capture; the earlier 1920×1080
+stale file is gone). Hues saturated.
+
+**Paired perf guard (forced 1440×900, warm clocks, A/B/A/B):**
+
+| run | avg fps | p50 ms | p99 ms | columns |
+|---|---:|---:|---:|---:|
+| C1 tag A1 | 17.2 | 57.9 | 66.8 | 23 971 |
+| C2 debug OFF B1 | 19.1 | 52.0 | 64.4 | 23 576 |
+| C1 tag A2 | 18.6 | 53.6 | 64.8 | 23 981 |
+| C2 debug OFF B2 | 19.5 | 51.5 | 62.1 | 23 531 |
+
+C2 debug-OFF is at or above C1 in both pairs; no debug-OFF regression. (`datasets/seattle/canopy_perf_ab.json`.)
+
+**Status:** C2.1 gates green, album legible, cap amortised. Holding for evaluation; no `seattle-c2` tag.

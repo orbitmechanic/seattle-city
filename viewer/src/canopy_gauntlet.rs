@@ -32,7 +32,7 @@ use crate::weather::{Weather, WeatherKind};
 
 const DASH_SPEED: f32 = 650.0; // Mach 2 at sea level, the app's supersonic figure.
 const MEASURE_SECS: f32 = 5.0;
-const FILL_MAX_SECS: f32 = 180.0;
+const FILL_MAX_SECS: f32 = 60.0;
 const CAPTURE_WAIT: f32 = 1.6;
 const NIGHT_MINUTE: f64 = 22.0 * 60.0;
 const DUSK_MINUTE: f64 = 19.25 * 60.0;
@@ -78,6 +78,24 @@ const SEAM_DUSK: Pose = Pose {
     z: -6945.0,
     eye: 350.0,
     look: [-4300.0, -50.0, -6000.0],
+};
+
+/// C2.1 V2 album: ~110 m over a treed slope near the seam, all tiers in frame.
+const V2_SLOPE: Pose = Pose {
+    label: "v2_slope",
+    x: -2662.8,
+    z: -4800.0,
+    eye: 100.0,
+    look: [-2662.8, 0.0, -5000.0],
+};
+
+/// C2.1 V1 album: low near the 1050 m boundary looking outward.
+const V1_SEAM_LOW: Pose = Pose {
+    label: "v1_seam_low",
+    x: -2662.8,
+    z: -4600.0,
+    eye: 40.0,
+    look: [-2662.8, 5.0, -5700.0],
 };
 
 const BALLARD_LOD: Pose = Pose {
@@ -195,7 +213,7 @@ fn gauntlet_setup(mut commands: Commands) {
     };
     let actions = match mode {
         Mode::Table => vec![
-            Action::Pose(BALLARD_AERIAL),
+            Action::Pose(BALLARD_TABLE),
             Action::Clock(12.0 * 60.0),
             Action::Canopy(false),
             Action::Wait(4.0),
@@ -324,12 +342,18 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(1.0),
             Action::Capture("dbg_v0_ring_heatmap.png"),
             Action::Wait(CAPTURE_WAIT),
-            Action::Pose(BALLARD_LOD),
+            Action::Pose(V1_SEAM_LOW),
             Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
             Action::Debug(DebugMode::Stream),
             Action::Wait(0.6),
             Action::Capture("dbg_v1_tile_stream.png"),
             Action::Wait(CAPTURE_WAIT),
+            Action::Pose(V2_SLOPE),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
             Action::Debug(DebugMode::Lod),
             Action::Wait(0.6),
             Action::Capture("dbg_v2_lod_codes.png"),
@@ -338,6 +362,8 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Clock(12.0 * 60.0),
             Action::Weather(WeatherKind::Clear),
             Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
             Action::Debug(DebugMode::Stream),
             Action::Wait(0.6),
             Action::Capture("dbg_seam_annulus.png"),
@@ -437,7 +463,15 @@ fn force_capture_window() {
                         .and_then(|client| client["size"].as_array().cloned())
                 })
             });
-        info!("CANOPY GAUNTLET: capture window size {size:?}");
+        let ok = size
+            .as_ref()
+            .and_then(|size| Some((size.first()?.as_u64()?, size.get(1)?.as_u64()?)))
+            == Some((1440, 900));
+        if ok {
+            info!("CANOPY GAUNTLET: capture window size 1440x900");
+        } else {
+            warn!("CANOPY GAUNTLET: capture window is {size:?}, expected 1440x900");
+        }
     }
 }
 
@@ -724,10 +758,8 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
             }
         }
         Action::ForceWindow => {
-            if !state.window_forced {
-                force_capture_window();
-                state.window_forced = true;
-            }
+            force_capture_window();
+            state.window_forced = true;
         }
         Action::Measure { .. } => {
             state.samples.clear();

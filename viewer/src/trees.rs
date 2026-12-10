@@ -721,6 +721,12 @@ fn spawn_records(world: &mut World, node: usize, records: &[TreeRecord]) {
     }
 }
 
+/// Horizontal (XZ) distance. `Vec3::truncate()` is (x, y), which put altitude
+/// into the distance and made an overhead camera classify a ground tree as far.
+pub fn xz_distance(a: Vec3, b: Vec3) -> f32 {
+    Vec2::new(a.x, a.z).distance(Vec2::new(b.x, b.z))
+}
+
 fn hash01_pos(x: f32, z: f32) -> f32 {
     let ix = (x * 10.0).round() as i32 as u32;
     let iz = (z * 10.0).round() as i32 as u32;
@@ -837,7 +843,7 @@ fn tree_wind(
     let now = time.elapsed_secs();
     let camera = camera.translation;
     for (mut transform, _visual) in &mut query {
-        let distance = transform.translation.truncate().distance(camera.truncate());
+        let distance = xz_distance(transform.translation, camera);
         if distance > 260.0 {
             continue;
         }
@@ -974,14 +980,11 @@ fn tree_lod_update(
     let mut groups: HashSet<(u8, u8, u8)> = HashSet::new();
     let mut active = 0usize;
     for (transform, mut mesh, mut visual) in &mut query {
-        let distance = transform
-            .translation
-            .truncate()
-            .distance(camera_pos.truncate());
+        let distance = xz_distance(transform.translation, camera_pos);
         let lod = if footprint {
             lod_for_footprint(
                 transform.scale.y.max(0.1),
-                transform.translation.distance(camera_pos).max(0.1),
+                distance.max(0.1),
                 fov_y,
                 viewport_h,
             )

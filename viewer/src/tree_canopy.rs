@@ -23,6 +23,7 @@ use std::path::Path;
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::time::Real;
 
 use crate::camera::FlyCamera;
 use crate::citypack::STREAM_WORLD_OFFSET;
@@ -50,6 +51,14 @@ const DESPAWN_PER_FRAME: usize = 512;
 /// may now admit up to three while the live count still fits under the cap. At
 /// the cap the old single-admission/farthest-drop rule is kept.
 const ADMIT_PER_FRAME: usize = 3;
+/// On cap pressure, drop enough farthest tiles to leave this much headroom, so
+/// admission and eviction amortise instead of churning every frame.
+pub const CAP_HEADROOM: usize = 1_000;
+/// A cap-dropped tile is not re-admitted for this long. Without the cooldown
+/// the nearest missing tile at a saturated ring *is* the tile just dropped,
+/// which produced the {-17,-33}/{-11,-62} 50 ms ping-pong.
+const DROP_COOLDOWN_SECS: f32 = 4.0;
+const CAP_WARN_SECS: f32 = 5.0;
 const TELEMETRY_SECS: f32 = 5.0;
 /// A column is narrower than its cell so the far ring reads as clumps, not a
 /// continuous wall of boxes.
@@ -243,8 +252,13 @@ pub struct TreeCanopy {
     pub user_enabled: bool,
     pub hard_off: bool,
     pub cap_drops: usize,
+    pub cap_events: usize,
     pub failed: bool,
     last_telemetry: f32,
+    last_cap_drops: usize,
+    last_cap_events: usize,
+    last_cap_warn: f32,
+    recently_dropped: HashMap<TileKey, f32>,
     despawn_queue: VecDeque<Entity>,
 }
 
@@ -257,8 +271,13 @@ impl Default for TreeCanopy {
             user_enabled: true,
             hard_off: false,
             cap_drops: 0,
+            cap_events: 0,
             failed: false,
             last_telemetry: 0.0,
+            last_cap_drops: 0,
+            last_cap_events: 0,
+            last_cap_warn: 0.0,
+            recently_dropped: HashMap::new(),
             despawn_queue: VecDeque::new(),
         }
     }
@@ -287,6 +306,12 @@ impl TreeCanopy {
     /// drop a far tile; V0 paints residents amber in this state.
     pub fn cap_pressure(&self) -> bool {
         self.columns + 256 >= COLUMN_CAP
+    }
+
+    fn is_cooling(&self, key: TileKey, now: f32) -> bool {
+        self.recently_dropped
+            .get(&key)
+            .is_some_and(|dropped| now - *dropped < DROP_COOLDOWN_SECS)
     }
 }
 
@@ -440,7 +465,8 @@ pub fn cap_plan(
         return (Vec::new(), false);
     }
     let used: usize = live.values().sum();
-    if used + tile_columns <= COLUMN_CAP {
+    let target = COLUMN_CAP.saturating_sub(CAP_HEADROOM);
+    if used + tile_columns <= target {
         return (Vec::new(), true);
     }
     let mut farthest: Vec<(f32, TileKey, usize)> = live
@@ -451,7 +477,7 @@ pub fn cap_plan(
     let mut remaining = used;
     let mut dropped = Vec::new();
     for (_distance, key, columns) in farthest {
-        if remaining + tile_columns <= COLUMN_CAP {
+        if remaining + tile_columns <= target {
             break;
         }
         remaining -= columns;
@@ -486,6 +512,7 @@ fn canopy_despawn(mut commands: Commands, mut canopy: Option<ResMut<TreeCanopy>>
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn canopy_ring(
     mut commands: Commands,
     mut canopy: Option<ResMut<TreeCanopy>>,
@@ -493,6 +520,7 @@ fn canopy_ring(
     assets: Option<Res<TreeCanopyAssets>>,
     geology: Option<Res<Geology>>,
     trees: Option<Res<Trees>>,
+    time: Res<Time<Real>>,
     camera: Single<&Transform, With<FlyCamera>>,
 ) {
     let Some(canopy) = canopy.as_mut() else {
@@ -532,15 +560,21 @@ fn canopy_ring(
     for key in leaving {
         evict_tile(canopy, key);
     }
+    let now = time.elapsed_secs();
+    canopy
+        .recently_dropped
+        .retain(|_, dropped| now - *dropped < DROP_COOLDOWN_SECS);
     // Admit the nearest missing tiles: up to ADMIT_PER_FRAME while the cap has
     // headroom; exactly one (with the farthest-drop rule) once the cap binds.
     let candidates = next_admit_candidates(
         &dataset,
-        |key| canopy.contains_tile(key),
+        |key| canopy.contains_tile(key) || canopy.is_cooling(key, now),
         center,
         ADMIT_PER_FRAME,
     );
     for (admitted, (key, tile_columns)) in candidates.into_iter().enumerate() {
+        // Bulk-drop only when the cap actually binds. cap_plan then drops to
+        // COLUMN_CAP - CAP_HEADROOM, so the following admissions amortise.
         let headroom = canopy.columns + tile_columns <= COLUMN_CAP;
         if !headroom {
             if admitted > 0 {
@@ -554,15 +588,20 @@ fn canopy_ring(
             let (drops, fits) = cap_plan(&live, tile_columns, center);
             if !drops.is_empty() {
                 canopy.cap_drops += drops.len();
-                warn!(
-                    "TREES PROXY: cap pressure — dropping {} farthest tile(s) for {:?} ({} columns)",
-                    drops.len(),
-                    key,
-                    tile_columns
-                );
-            }
-            for drop in drops {
-                evict_tile(canopy, drop);
+                canopy.cap_events += 1;
+                if now - canopy.last_cap_warn >= CAP_WARN_SECS {
+                    canopy.last_cap_warn = now;
+                    warn!(
+                        "TREES PROXY: cap pressure — dropping {} farthest tile(s) for {:?} ({} columns, headroom {CAP_HEADROOM})",
+                        drops.len(),
+                        key,
+                        tile_columns
+                    );
+                }
+                for drop in drops {
+                    canopy.recently_dropped.insert(drop, now);
+                    evict_tile(canopy, drop);
+                }
             }
             if !fits {
                 warn!(
@@ -640,10 +679,17 @@ fn canopy_telemetry(
         return;
     }
     let now = time.elapsed_secs();
-    if now - canopy.last_telemetry < TELEMETRY_SECS {
+    let elapsed = now - canopy.last_telemetry;
+    if elapsed < TELEMETRY_SECS {
         return;
     }
     canopy.last_telemetry = now;
+    let delta_drops = canopy.cap_drops.saturating_sub(canopy.last_cap_drops);
+    canopy.last_cap_drops = canopy.cap_drops;
+    let drops_per_min = delta_drops as f32 * 60.0 / elapsed.max(0.001);
+    let delta_events = canopy.cap_events.saturating_sub(canopy.last_cap_events);
+    canopy.last_cap_events = canopy.cap_events;
+    let events_per_min = delta_events as f32 * 60.0 / elapsed.max(0.001);
     if !canopy.active() {
         return;
     }
@@ -658,9 +704,13 @@ fn canopy_telemetry(
         canopy.columns = live.saturating_sub(canopy.despawn_queue.len());
     }
     info!(
-        "TREES PROXY: tiles={} columns={} peak={}",
+        "TREES PROXY: tiles={} columns={} peak={} drops/min={:.1} events/min={:.1} total={} events={}",
         canopy.tiles.len(),
         canopy.columns,
-        canopy.peak_columns
+        canopy.peak_columns,
+        drops_per_min,
+        events_per_min,
+        canopy.cap_drops,
+        canopy.cap_events
     );
 }
