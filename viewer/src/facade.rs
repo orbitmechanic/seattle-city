@@ -22,17 +22,19 @@ use destructibles_bevy::night::{SceneTime, WindowLight, night_factor, update_win
 use destructibles_bevy::power::Power;
 use destructibles_core::family::MaterialFamily;
 
+use crate::cloud_shadow::{CloudCoverage, CloudShadowMaterial, shadow_material};
+
 const WALL_TEX: u32 = 256;
 const SASH_TEX: u32 = 128;
 
 /// One family's share of the facade atlas budget.
 #[derive(Clone)]
 pub struct FamilySkin {
-    pub wall: Handle<StandardMaterial>,
-    pub pane: Handle<StandardMaterial>,
-    pub lit: Handle<StandardMaterial>,
-    pub shop: Handle<StandardMaterial>,
-    pub shop_lit: Handle<StandardMaterial>,
+    pub wall: Handle<CloudShadowMaterial>,
+    pub pane: Handle<CloudShadowMaterial>,
+    pub lit: Handle<CloudShadowMaterial>,
+    pub shop: Handle<CloudShadowMaterial>,
+    pub shop_lit: Handle<CloudShadowMaterial>,
 }
 
 #[derive(Resource, Clone, Default)]
@@ -346,17 +348,19 @@ fn lit_texture(palette: Palette, shop: bool) -> Image {
 
 fn build_skin(
     images: &mut Assets<Image>,
-    materials: &mut Assets<StandardMaterial>,
+    cloud_materials: &mut Assets<CloudShadowMaterial>,
+    coverage: Option<&CloudCoverage>,
     palette: Palette,
     photo_wall: Option<Handle<Image>>,
 ) -> (FamilySkin, usize) {
+    let mut make = |base: StandardMaterial| cloud_materials.add(shadow_material(base, coverage));
     let wall = photo_wall.unwrap_or_else(|| images.add(wall_texture(palette)));
     let sash = images.add(sash_texture(palette, false));
     let shop_sash = images.add(sash_texture(palette, true));
     let lit = images.add(lit_texture(palette, false));
     let shop_lit = images.add(lit_texture(palette, true));
 
-    let wall_material = materials.add(StandardMaterial {
+    let wall_material = make(StandardMaterial {
         // The grain atlas bakes the family colour, so the shared material is
         // a pure multiplier: one texture, one handle, no per-building tint.
         base_color: Color::WHITE,
@@ -365,7 +369,7 @@ fn build_skin(
         perceptual_roughness: palette.roughness,
         ..default()
     });
-    let pane = materials.add(StandardMaterial {
+    let pane = make(StandardMaterial {
         base_color: Color::WHITE,
         base_color_texture: Some(sash),
         metallic: 0.28,
@@ -373,7 +377,7 @@ fn build_skin(
         double_sided: true,
         ..default()
     });
-    let shop_pane = materials.add(StandardMaterial {
+    let shop_pane = make(StandardMaterial {
         base_color: Color::WHITE,
         base_color_texture: Some(shop_sash),
         metallic: 0.20,
@@ -381,7 +385,7 @@ fn build_skin(
         double_sided: true,
         ..default()
     });
-    let lit_window = materials.add(StandardMaterial {
+    let lit_window = make(StandardMaterial {
         base_color: Color::BLACK,
         emissive: LinearRgba::rgb(7.5, 5.2, 2.9),
         emissive_texture: Some(lit),
@@ -389,7 +393,7 @@ fn build_skin(
         perceptual_roughness: 0.9,
         ..default()
     });
-    let shop_lit_material = materials.add(StandardMaterial {
+    let shop_lit_material = make(StandardMaterial {
         base_color: Color::BLACK,
         emissive: LinearRgba::rgb(11.0, 7.4, 4.0),
         emissive_texture: Some(shop_lit),
@@ -430,7 +434,8 @@ fn repeat_load(asset_server: &AssetServer, path: &'static str) -> Handle<Image> 
 fn setup_facades(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cloud_materials: ResMut<Assets<CloudShadowMaterial>>,
+    coverage: Option<Res<CloudCoverage>>,
     asset_server: Res<AssetServer>,
 ) {
     // Photographic wall materials (CC0 ambientCG) behind TEXTURES_PHOTO=1;
@@ -458,8 +463,13 @@ fn setup_facades(
             MaterialFamily::Timber | MaterialFamily::EarthAdobe => photo_siding.clone(),
             MaterialFamily::SteelFrame => None,
         };
-        let (skin, family_bytes) =
-            build_skin(&mut images, &mut materials, palette(family), photo_wall);
+        let (skin, family_bytes) = build_skin(
+            &mut images,
+            &mut cloud_materials,
+            coverage.as_deref(),
+            palette(family),
+            photo_wall,
+        );
         bytes += family_bytes;
         match family {
             MaterialFamily::SteelFrame => skins.steel = Some(skin),
@@ -498,20 +508,13 @@ pub fn apply_family_skin(world: &mut World, id: u32, family: MaterialFamily) {
     let Some(skin) = skins.skin(family).cloned() else {
         return;
     };
-    let Some((wall, root, record_floors)) = world.resource::<Buildings>().get(id).map(|record| {
-        (
-            record.wall_mesh,
-            record.entity,
-            record.layout.spec.floor_count,
-        )
-    }) else {
+    let Some((wall, root)) = world
+        .resource::<Buildings>()
+        .get(id)
+        .map(|record| (record.wall_mesh, record.entity))
+    else {
         return;
     };
-    // Reuse the crate's existing cool window material for LED-temperature
-    // floors: no new material is allocated.
-    let cool_lit = world
-        .get_resource::<destructibles_bevy::assets::WorldAssets>()
-        .map(|assets| assets.window_cool.clone());
     world
         .entity_mut(wall)
         .insert(MeshMaterial3d(skin.wall.clone()));
@@ -531,17 +534,8 @@ pub fn apply_family_skin(world: &mut World, id: u32, family: MaterialFamily) {
                 .entity_mut(child)
                 .insert(MeshMaterial3d(handle.clone()));
         } else if let Some(window) = world.get::<WindowLight>(child) {
-            // Night temperature: a tower mixes warm incandescent and cool LED
-            // floor by floor; a 1-3 storey house is one household, one temp.
-            let pick_cool = window.floor > 0
-                && record_floors > 3
-                && window.floor > 1
-                && hash01(id.wrapping_mul(0x9E37_79B9) ^ window.floor.wrapping_mul(0x85EB_CA6B))
-                    < 0.55;
             let handle = if window.floor == 0 {
                 &skin.shop_lit
-            } else if pick_cool {
-                cool_lit.as_ref().unwrap_or(&skin.lit)
             } else {
                 &skin.lit
             };
@@ -638,7 +632,7 @@ fn skin_guard(world: &mut World) {
             continue;
         };
         let current = world
-            .get::<MeshMaterial3d<StandardMaterial>>(wall)
+            .get::<MeshMaterial3d<CloudShadowMaterial>>(wall)
             .map(|material| material.0.clone());
         if current.as_ref() != Some(&skin.wall) {
             apply_family_skin(world, id, family);
@@ -1243,7 +1237,7 @@ fn skin_audit(world: &mut World) {
                 continue;
             };
             let current = world
-                .get::<MeshMaterial3d<StandardMaterial>>(record.wall_mesh)
+                .get::<MeshMaterial3d<CloudShadowMaterial>>(record.wall_mesh)
                 .map(|material| material.0.clone());
             match (expected, current) {
                 (Some(expected), Some(current)) if expected == current => skinned += 1,

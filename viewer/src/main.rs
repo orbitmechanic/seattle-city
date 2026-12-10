@@ -526,6 +526,9 @@ fn main() {
     )
     .add_plugins(destructibles_bevy::destructibles_plugin_for_manhattan())
     .add_plugins(MaterialPlugin::<CityMaterial>::default())
+    .add_plugins(MaterialPlugin::<
+        seattle_viewer::cloud_shadow::CloudShadowMaterial,
+    >::default())
     .add_plugins(InstrumentPlugin)
     .add_systems(Startup, (setup_tuning, log_render_backend))
     .add_systems(Update, tuning_keys)

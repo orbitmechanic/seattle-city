@@ -128,6 +128,13 @@ var live_mask_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(120)
 var<uniform> live_mask_params: vec4<f32>;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(121)
+var<uniform> cloud_params: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(122)
+var cloud_shadow_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(123)
+var cloud_shadow_sampler: sampler;
+
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -246,6 +253,21 @@ fn fragment(
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color
     );
+
+    // C5 cloud shadow: the R8 field already has the sun/lightning gate; w is
+    // the CLOUD_SHADOWS_OFF identity switch. Direct sun is cut much more than
+    // ambient; the global overcast factor is already in the light.
+    let cloud_size = max(cloud_params.z, 1.0);
+    let cloud_uv = (pbr_input.world_position.xz - cloud_params.xy) / cloud_size
+        + vec2<f32>(0.5);
+    let cloud = textureSampleLevel(
+        cloud_shadow_texture,
+        cloud_shadow_sampler,
+        cloud_uv,
+        0.0
+    ).r * clamp(cloud_params.w, 0.0, 1.0);
+    pbr_input.directional_shadow_factor *= 1.0 - 0.75 * cloud;
+    pbr_input.diffuse_occlusion *= vec3<f32>(1.0 - 0.25 * cloud);
 
     var out: FragmentOutput;
 @if(PREPASS_PIPELINE) {

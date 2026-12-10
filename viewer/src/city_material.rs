@@ -20,6 +20,7 @@ use bevy::{
 };
 
 use crate::blocks::BlockLights;
+use crate::cloud_shadow::CloudCoverage;
 
 pub const MAX_BLOCKS: usize = 1536;
 
@@ -91,6 +92,12 @@ pub struct BlockExtension {
     /// xy = mask origin XZ, z = mask world size, w = enabled
     #[uniform(120)]
     pub live_mask_params: Vec4,
+    /// C5 projected cloud shadows: xy = world centre, z = world size, w = enabled.
+    #[uniform(121)]
+    pub cloud_params: Vec4,
+    #[texture(122)]
+    #[sampler(123)]
+    pub cloud_shadow: Option<Handle<Image>>,
 }
 
 impl Default for BlockExtension {
@@ -109,6 +116,8 @@ impl Default for BlockExtension {
             atlas_uv: Vec4::new(1.0 / 384.0, 1.0 / 96.0, 1.0 / 256.0, 0.5),
             live_mask: None,
             live_mask_params: Vec4::ZERO,
+            cloud_params: Vec4::ZERO,
+            cloud_shadow: None,
         }
     }
 }
@@ -181,6 +190,7 @@ pub fn setup_city_materials(
     standard_materials: Res<Assets<StandardMaterial>>,
     mut city_materials: ResMut<Assets<CityMaterial>>,
     mut setup: ResMut<CityMaterialSetup>,
+    coverage: Option<Res<CloudCoverage>>,
     query: Query<(Entity, &GltfMaterialName, &MeshMaterial3d<StandardMaterial>)>,
 ) {
     if setup.done {
@@ -238,6 +248,20 @@ pub fn setup_city_materials(
         ImageAddressMode::ClampToEdge,
     );
 
+    let cloud_shadow = coverage.as_ref().map(|coverage| coverage.image.clone());
+    let cloud_params = coverage
+        .as_ref()
+        .map(|coverage| coverage.params())
+        .unwrap_or(Vec4::ZERO);
+    info!(
+        "CITY MATERIALS: cloud shadow {} params {:?}",
+        if cloud_shadow.is_some() {
+            "bound"
+        } else {
+            "none"
+        },
+        cloud_params
+    );
     let mut map: HashMap<String, Handle<CityMaterial>> = HashMap::new();
     for (_entity, name, material) in &query {
         let key = name.to_string();
@@ -297,6 +321,8 @@ pub fn setup_city_materials(
                 atlas_uv: Vec4::new(1.0 / 384.0, 1.0 / 96.0, 1.0 / 256.0, 0.5),
                 live_mask: None,
                 live_mask_params: Vec4::ZERO,
+                cloud_params,
+                cloud_shadow: cloud_shadow.clone(),
             },
         });
         map.insert(key, handle);

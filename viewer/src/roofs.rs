@@ -24,6 +24,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 
+use crate::cloud_shadow::{CloudCoverage, CloudShadowExtension, CloudShadowMaterial};
+
 use crate::geology::Geology;
 
 #[derive(Component)]
@@ -429,7 +431,27 @@ fn install_roofs(world: &mut World) {
     let Some(assets) = world.get_resource::<destructibles_bevy::assets::WorldAssets>() else {
         return;
     };
-    let material = assets.roof.clone();
+    let roof_handle = assets.roof.clone();
+    let Some(base) = world
+        .resource::<Assets<StandardMaterial>>()
+        .get(&roof_handle)
+        .cloned()
+    else {
+        return;
+    };
+    let cloud = world
+        .get_resource::<CloudCoverage>()
+        .map(|coverage| (coverage.image.clone(), coverage.params()));
+    let extension = match cloud {
+        Some((image, params)) => CloudShadowExtension {
+            params,
+            coverage: Some(image),
+        },
+        None => CloudShadowExtension::default(),
+    };
+    let material = world
+        .resource_mut::<Assets<CloudShadowMaterial>>()
+        .add(CloudShadowMaterial { base, extension });
     let now = world.resource::<Time>().elapsed_secs();
     let due = now > world.resource::<RoofStats>().next_report;
     let roots = world

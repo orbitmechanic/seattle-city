@@ -10,9 +10,12 @@ use std::time::Instant;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, StandardMaterial};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
 
+use crate::environment::Environment;
 use crate::weather::Weather;
 
 pub const COVERAGE_WORLD_M: f32 = 12_000.0;
@@ -46,11 +49,74 @@ pub struct CloudCoverage {
     pub lattice_builds: u64,
 }
 
+impl CloudCoverage {
+    /// xy = world centre, z = world size, w = enabled.
+    pub fn params(&self) -> Vec4 {
+        Vec4::new(
+            COVERAGE_CENTER.x,
+            COVERAGE_CENTER.y,
+            COVERAGE_WORLD_M,
+            if self.enabled { 1.0 } else { 0.0 },
+        )
+    }
+}
+
+/// Shared material extension for StandardMaterial consumers. Binding numbers
+/// 100+ avoid the base StandardMaterial set (the city extension uses the same
+/// convention).
+#[derive(Asset, AsBindGroup, Debug, Clone, TypePath)]
+pub struct CloudShadowExtension {
+    #[uniform(100)]
+    pub params: Vec4,
+    #[texture(101)]
+    #[sampler(102)]
+    pub coverage: Option<Handle<Image>>,
+}
+
+impl Default for CloudShadowExtension {
+    fn default() -> Self {
+        Self {
+            params: Vec4::ZERO,
+            coverage: None,
+        }
+    }
+}
+
+impl MaterialExtension for CloudShadowExtension {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/cloud_shadow.wesl".into()
+    }
+}
+
+pub type CloudShadowMaterial = ExtendedMaterial<StandardMaterial, CloudShadowExtension>;
+
+/// Extension parameters for a material created while the coverage resource is
+/// available. Absent/off coverage produces a valid identity material.
+pub fn shadow_extension(coverage: Option<&CloudCoverage>) -> CloudShadowExtension {
+    match coverage {
+        Some(coverage) => CloudShadowExtension {
+            params: coverage.params(),
+            coverage: Some(coverage.image.clone()),
+        },
+        None => CloudShadowExtension::default(),
+    }
+}
+
+pub fn shadow_material(
+    base: StandardMaterial,
+    coverage: Option<&CloudCoverage>,
+) -> CloudShadowMaterial {
+    CloudShadowMaterial {
+        base,
+        extension: shadow_extension(coverage),
+    }
+}
+
 pub struct CloudCoveragePlugin;
 
 impl Plugin for CloudCoveragePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_coverage)
+        app.init_resource::<CloudCoverage>()
             .add_systems(Update, update_coverage);
     }
 }
@@ -71,61 +137,65 @@ fn env_hz() -> f32 {
         .clamp(COVERAGE_MIN_HZ, COVERAGE_MAX_HZ)
 }
 
-fn setup_coverage(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let size = env_size();
-    let hz = env_hz();
-    let enabled = std::env::var_os("CLOUD_SHADOWS_OFF").is_none();
-    let data = vec![0u8; size * size];
-    let mut image = Image::new(
-        Extent3d {
-            width: size as u32,
-            height: size as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::R8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::ClampToEdge,
-        address_mode_v: ImageAddressMode::ClampToEdge,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..default()
-    });
-    let image = images.add(image);
-    info!(
-        "CLOUD COVERAGE: {}x{} R8 over {:.0} m at ({:.0},{:.0}), {} Hz, shadows {}",
-        size,
-        size,
-        COVERAGE_WORLD_M,
-        COVERAGE_CENTER.x,
-        COVERAGE_CENTER.y,
-        hz,
-        if enabled { "on" } else { "off" }
-    );
-    commands.insert_resource(CloudCoverage {
-        image,
-        size,
-        hz,
-        enabled,
-        last_update: f32::NEG_INFINITY,
-        last_ms: 0.0,
-        max_ms: 0.0,
-        updates: 0,
-        last_log: f32::NEG_INFINITY,
-        lattice: None,
-        build_ms: 0.0,
-        max_build_ms: 0.0,
-        lattice_builds: 0,
-    });
+impl FromWorld for CloudCoverage {
+    fn from_world(world: &mut World) -> Self {
+        let size = env_size();
+        let hz = env_hz();
+        let enabled = std::env::var_os("CLOUD_SHADOWS_OFF").is_none();
+        let mut images = world.resource_mut::<Assets<Image>>();
+        let data = vec![0u8; size * size];
+        let mut image = Image::new(
+            Extent3d {
+                width: size as u32,
+                height: size as u32,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::R8Unorm,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::ClampToEdge,
+            address_mode_v: ImageAddressMode::ClampToEdge,
+            mag_filter: ImageFilterMode::Linear,
+            min_filter: ImageFilterMode::Linear,
+            mipmap_filter: ImageFilterMode::Linear,
+            ..default()
+        });
+        let image = images.add(image);
+        info!(
+            "CLOUD COVERAGE: {}x{} R8 over {:.0} m at ({:.0},{:.0}), {} Hz, shadows {}",
+            size,
+            size,
+            COVERAGE_WORLD_M,
+            COVERAGE_CENTER.x,
+            COVERAGE_CENTER.y,
+            hz,
+            if enabled { "on" } else { "off" }
+        );
+        Self {
+            image,
+            size,
+            hz,
+            enabled,
+            last_update: f32::NEG_INFINITY,
+            last_ms: 0.0,
+            max_ms: 0.0,
+            updates: 0,
+            last_log: f32::NEG_INFINITY,
+            lattice: None,
+            build_ms: 0.0,
+            max_build_ms: 0.0,
+            lattice_builds: 0,
+        }
+    }
 }
 
 fn update_coverage(
     time: Res<Time>,
     weather: Res<Weather>,
+    env: Res<Environment>,
     mut coverage: Option<ResMut<CloudCoverage>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -142,6 +212,9 @@ fn update_coverage(
     coverage.last_update = now;
     let wind_offset = wind_offset(weather.wind, weather.wind_kmh, COVERAGE_DRIFT, now);
     let threshold = coverage_threshold(weather.cloud_cover);
+    // Sun-driven only: night is exactly zero, and a lightning flash suspends
+    // the term so it cannot multiply the flash ambient.
+    let sun_gate = env.daylight.clamp(0.0, 1.0) * (1.0 - weather.flash.clamp(0.0, 1.0));
     let (min, max) = coverage_bounds(
         COVERAGE_CENTER,
         COVERAGE_WORLD_M,
@@ -171,8 +244,10 @@ fn update_coverage(
         COVERAGE_SCALE_M,
         wind_offset,
         threshold,
+        sun_gate,
         coverage.lattice.as_ref().expect("coverage lattice"),
     );
+    let field_max = bytes.iter().copied().max().unwrap_or(0);
     let ms = started.elapsed().as_secs_f32() * 1000.0;
     coverage.last_ms = ms;
     coverage.max_ms = coverage.max_ms.max(ms);
@@ -183,9 +258,10 @@ fn update_coverage(
     if now - coverage.last_log >= 2.0 {
         coverage.last_log = now;
         info!(
-            "CLOUD COVERAGE: render {:.2} ms (max {:.2} ms), lattice_build {:.2} ms (max {:.2} ms, builds {}) at {}x{} {} Hz, updates {}",
+            "CLOUD COVERAGE: render {:.2} ms (max {:.2} ms), field_max {}, lattice_build {:.2} ms (max {:.2} ms, builds {}) at {}x{} {} Hz, updates {}",
             coverage.last_ms,
             coverage.max_ms,
+            field_max,
             coverage.build_ms,
             coverage.max_build_ms,
             coverage.lattice_builds,
@@ -299,6 +375,7 @@ fn coverage_bounds(center: Vec2, world_size: f32, scale: f32, wind_offset: Vec2)
     (min, max)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_coverage(
     size: usize,
     center: Vec2,
@@ -306,6 +383,7 @@ fn render_coverage(
     scale: f32,
     wind_offset: Vec2,
     threshold: f32,
+    sun_gate: f32,
     lattice: &HashLattice,
 ) -> Vec<u8> {
     let size = size.max(1);
@@ -328,7 +406,7 @@ fn render_coverage(
                         let p = Vec2::new(world_x, world_z) / scale + wind_offset;
                         let n = fbm_grid(p * 1.45, lattice) * 0.72
                             + fbm_grid(p * 3.2 + Vec2::new(11.3, 7.1), lattice) * 0.28;
-                        let s = smoothstep(threshold, threshold + 0.16, n);
+                        let s = smoothstep(threshold, threshold + 0.16, n) * sun_gate;
                         *slot = (s * 255.0).round().clamp(0.0, 255.0) as u8;
                     }
                 }
@@ -351,6 +429,7 @@ pub fn generate_coverage(
     wind_kmh: f32,
     cover: f32,
     seconds: f32,
+    sun_gate: f32,
 ) -> Vec<u8> {
     let wind_offset = wind_offset(wind, wind_kmh, drift, seconds);
     let threshold = coverage_threshold(cover);
@@ -363,6 +442,7 @@ pub fn generate_coverage(
         scale,
         wind_offset,
         threshold,
+        sun_gate,
         &lattice,
     )
 }
@@ -424,6 +504,7 @@ mod tests {
             14.0,
             cover,
             seconds,
+            1.0,
         )
     }
 
@@ -443,6 +524,23 @@ mod tests {
         let data = sample(12.0, 0.82);
         assert_eq!(data.len(), 32 * 32);
         assert!(data.iter().any(|value| *value > 0));
+    }
+
+    #[test]
+    fn coverage_is_zero_at_night() {
+        let data = generate_coverage(
+            32,
+            Vec2::ZERO,
+            12_000.0,
+            COVERAGE_SCALE_M,
+            COVERAGE_DRIFT,
+            Vec2::new(0.3, -0.2),
+            14.0,
+            0.82,
+            12.0,
+            0.0,
+        );
+        assert!(data.iter().all(|value| *value == 0));
     }
 
     #[test]
