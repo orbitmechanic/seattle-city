@@ -47,9 +47,19 @@ pub struct CloudCoverage {
     pub build_ms: f32,
     pub max_build_ms: f32,
     pub lattice_builds: u64,
+    pub data: Vec<u8>,
 }
 
 impl CloudCoverage {
+    /// Sample the current R8 field at a world XZ point. Disabled/empty returns
+    /// zero; the beam-coherence gate uses this.
+    pub fn sample_at(&self, world: Vec2) -> f32 {
+        if !self.enabled || self.data.is_empty() {
+            return 0.0;
+        }
+        sample_coverage(&self.data, self.size, world)
+    }
+
     /// xy = world centre, z = world size, w = enabled.
     pub fn params(&self) -> Vec4 {
         Vec4::new(
@@ -110,6 +120,29 @@ pub fn shadow_material(
         base,
         extension: shadow_extension(coverage),
     }
+}
+
+/// Bilinear-free nearest sample of the R8 field at a world XZ point.
+pub fn sample_coverage(data: &[u8], size: usize, world: Vec2) -> f32 {
+    if data.is_empty() || size == 0 {
+        return 0.0;
+    }
+    let uv = (world - COVERAGE_CENTER) / COVERAGE_WORLD_M + Vec2::splat(0.5);
+    let x = (uv.x.clamp(0.0, 1.0) * (size as f32 - 1.0)).round() as usize;
+    let y = (uv.y.clamp(0.0, 1.0) * (size as f32 - 1.0)).round() as usize;
+    data[y.min(size - 1) * size + x.min(size - 1)] as f32 / 255.0
+}
+
+/// A beam standing inside a shadow patch is a contract violation.
+pub fn beam_occluded(sample: f32) -> bool {
+    sample > 0.5
+}
+
+/// Direct-sun and ambient multipliers for a 0..1 coverage sample. The shader
+/// uses the same formula; tests pin the bounds.
+pub fn cloud_attenuation(sample: f32) -> (f32, f32) {
+    let s = sample.clamp(0.0, 1.0);
+    (1.0 - 0.75 * s, 1.0 - 0.25 * s)
 }
 
 pub struct CloudCoveragePlugin;
@@ -188,6 +221,7 @@ impl FromWorld for CloudCoverage {
             build_ms: 0.0,
             max_build_ms: 0.0,
             lattice_builds: 0,
+            data: Vec::new(),
         }
     }
 }
@@ -248,6 +282,7 @@ fn update_coverage(
         coverage.lattice.as_ref().expect("coverage lattice"),
     );
     let field_max = bytes.iter().copied().max().unwrap_or(0);
+    coverage.data = bytes.clone();
     let ms = started.elapsed().as_secs_f32() * 1000.0;
     coverage.last_ms = ms;
     coverage.max_ms = coverage.max_ms.max(ms);
@@ -524,6 +559,31 @@ mod tests {
         let data = sample(12.0, 0.82);
         assert_eq!(data.len(), 32 * 32);
         assert!(data.iter().any(|value| *value > 0));
+    }
+
+    #[test]
+    fn attenuation_bounds() {
+        for sample in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let (sun, ambient) = cloud_attenuation(sample);
+            assert!((0.25 - 1.0e-6..=1.0).contains(&sun));
+            assert!((0.75 - 1.0e-6..=1.0).contains(&ambient));
+        }
+        assert_eq!(cloud_attenuation(0.0), (1.0, 1.0));
+        assert_eq!(cloud_attenuation(1.0), (0.25, 0.75));
+        assert_eq!(cloud_attenuation(2.0), cloud_attenuation(1.0));
+        assert_eq!(CloudShadowExtension::default().params, Vec4::ZERO);
+    }
+
+    #[test]
+    fn coverage_sampling_and_beam_threshold() {
+        let data = [0u8, 64, 128, 255];
+        let size = 2;
+        let min = COVERAGE_CENTER - Vec2::splat(COVERAGE_WORLD_M * 0.5);
+        let max = COVERAGE_CENTER + Vec2::splat(COVERAGE_WORLD_M * 0.5);
+        assert!(sample_coverage(&data, size, min) < 0.01);
+        assert!(sample_coverage(&data, size, max) > 0.99);
+        assert!(!beam_occluded(0.40));
+        assert!(beam_occluded(0.60));
     }
 
     #[test]

@@ -133,6 +133,7 @@ fn draw_instruments(
     canopy: Option<Res<crate::tree_canopy::TreeCanopy>>,
     canopy_assets: Option<Res<crate::tree_canopy::TreeCanopyAssets>>,
     debug: Option<Res<crate::tree_debug::DebugView>>,
+    coverage: Option<Res<crate::cloud_shadow::CloudCoverage>>,
     camera: Single<&FlyCamera, With<FlyCamera>>,
     mut text: Query<(&mut Text, &mut Visibility), With<InstrumentText>>,
 ) {
@@ -197,5 +198,15 @@ fn draw_instruments(
         body.0.push_str(&format!(
             "\nTREES active {active}  canopy {columns} cols / {tiles} tiles  bake {bake}  debug {view}"
         ));
+        if let Some(coverage) = coverage.as_ref() {
+            body.0.push_str(&format!(
+                "\nCLOUD shadow {} {}x{} {} Hz {:.1} ms",
+                if coverage.enabled { "on" } else { "off" },
+                coverage.size,
+                coverage.size,
+                coverage.hz,
+                coverage.last_ms
+            ));
+        }
     }
 }

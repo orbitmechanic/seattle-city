@@ -9,6 +9,7 @@ use bevy::{
 use crate::blocks::BlockLights;
 use crate::camera::{ControlLayout, FlyCamera, MIN_CAMERA_HEIGHT, SpeedMode};
 use crate::clock::{ClockAction, SimClock};
+use crate::cloud_shadow::{COVERAGE_CENTER, COVERAGE_WORLD_M, CloudCoverage};
 use crate::environment::{Environment, fog_cull_distance};
 use crate::stationing::{
     CivilCoordinate, StationToggle, Stationing, StationingConfig, StationingState, toggle_station,
@@ -20,6 +21,15 @@ use crate::weather::Weather;
 
 #[derive(Component)]
 pub struct StatusText;
+
+#[derive(Component)]
+pub struct CoveragePanel;
+
+#[derive(Component)]
+pub struct CoverageMarker;
+
+#[derive(Component)]
+pub struct CoverageText;
 
 #[derive(Component)]
 pub struct ControlsText;
@@ -275,6 +285,118 @@ pub fn update_controls_text(
     *last = Some(state);
     for mut line in &mut text {
         line.0 = controls_text(*layout, *mode);
+    }
+}
+
+pub fn spawn_coverage_panel(mut commands: Commands, coverage: Option<Res<CloudCoverage>>) {
+    let Some(coverage) = coverage else {
+        return;
+    };
+    commands
+        .spawn((
+            CoveragePanel,
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(330),
+                bottom: px(14),
+                width: px(174),
+                padding: UiRect::all(px(6)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(4),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(6)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.015, 0.025, 0.05, 0.86)),
+            BorderColor::all(Color::srgba(0.40, 0.58, 0.82, 0.55)),
+            Visibility::Hidden,
+        ))
+        .with_children(|p| {
+            p.spawn(Node {
+                width: px(160),
+                height: px(160),
+                position_type: PositionType::Relative,
+                ..default()
+            })
+            .with_children(|image| {
+                image.spawn((
+                    ImageNode::new(coverage.image.clone()),
+                    Node {
+                        width: px(160),
+                        height: px(160),
+                        ..default()
+                    },
+                ));
+                image.spawn((
+                    CoverageMarker,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0),
+                        top: px(0),
+                        width: px(6),
+                        height: px(6),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(1.0, 0.2, 0.1)),
+                ));
+            });
+            p.spawn((
+                CoverageText,
+                Text::new("CLOUD SHADOW"),
+                TextFont {
+                    font_size: FontSize::Px(11.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.72, 0.82, 0.95)),
+            ));
+        });
+}
+
+pub fn toggle_coverage_panel(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut panel: Query<&mut Visibility, With<CoveragePanel>>,
+) {
+    if !keys.just_pressed(KeyCode::F4) {
+        return;
+    }
+    for mut visibility in &mut panel {
+        *visibility = if *visibility == Visibility::Inherited {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+    }
+}
+
+pub fn update_coverage_panel(
+    camera: Single<&Transform, With<FlyCamera>>,
+    coverage: Option<Res<CloudCoverage>>,
+    panel: Query<&Visibility, With<CoveragePanel>>,
+    mut marker: Query<&mut Node, With<CoverageMarker>>,
+    mut text: Query<&mut Text, With<CoverageText>>,
+) {
+    if panel
+        .iter()
+        .all(|visibility| *visibility != Visibility::Inherited)
+    {
+        return;
+    }
+    let Some(coverage) = coverage else {
+        return;
+    };
+    let cam = Vec2::new(camera.translation.x - 60_000.0, camera.translation.z);
+    let uv = ((cam - COVERAGE_CENTER) / COVERAGE_WORLD_M + Vec2::splat(0.5))
+        .clamp(Vec2::ZERO, Vec2::ONE);
+    for mut node in &mut marker {
+        node.left = Val::Percent(uv.x * 100.0);
+        node.top = Val::Percent(uv.y * 100.0);
+    }
+    for mut line in &mut text {
+        line.0 = format!(
+            "CLOUD SHADOW {}x{} {} Hz
+{:.1} ms  CAM {:.0},{:.0}",
+            coverage.size, coverage.size, coverage.hz, coverage.last_ms, cam.x, cam.y
+        );
     }
 }
 

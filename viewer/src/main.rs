@@ -73,7 +73,8 @@ use seattle_viewer::{
         update_traffic, update_vehicle_beams, update_vehicle_light_lod, update_vehicle_lights,
     },
     ui::{
-        handle_calendar_keys, spawn_ui, update_controls_text, update_station_text, update_status,
+        handle_calendar_keys, spawn_coverage_panel, spawn_ui, toggle_coverage_panel,
+        update_controls_text, update_coverage_panel, update_station_text, update_status,
         update_tree_toggles,
     },
     weather::{
@@ -611,6 +612,7 @@ fn main() {
             spawn_scene,
             spawn_fog_banks,
             spawn_ui,
+            spawn_coverage_panel,
             configure_station_gizmos,
         ),
     )
@@ -647,6 +649,7 @@ fn main() {
             .chain(),
     )
     .add_systems(Update, update_tree_toggles)
+    .add_systems(Update, (toggle_coverage_panel, update_coverage_panel))
     .add_systems(Update, update_controls_text.after(fly_camera_system))
     .add_systems(Update, (setup_road_materials, update_road_colors))
     .add_systems(

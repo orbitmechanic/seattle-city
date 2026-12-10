@@ -21,7 +21,13 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use crate::{astro::Date, camera::FlyCamera, clock::SimClock, environment::Environment};
+use crate::{
+    astro::Date,
+    camera::FlyCamera,
+    clock::SimClock,
+    cloud_shadow::{CloudCoverage, beam_occluded},
+    environment::Environment,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WeatherKind {
@@ -1024,6 +1030,7 @@ pub fn update_light_shafts(
     mut shafts: Query<(&LightShaft, &mut Transform, &mut Visibility), Without<FlyCamera>>,
     mut materials: ResMut<Assets<BeamMaterial>>,
     geology: Option<Res<crate::geology::Geology>>,
+    coverage: Option<Res<CloudCoverage>>,
 ) {
     if field.seeded_day != clock.date.day_of_year() || field.holes.is_empty() {
         field.seeded_day = clock.date.day_of_year();
@@ -1125,6 +1132,12 @@ pub fn update_light_shafts(
             ),
             None => landing,
         };
+        if coverage.as_ref().is_some_and(|coverage| {
+            beam_occluded(coverage.sample_at(Vec2::new(landing.x, landing.z)))
+        }) {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
         let length = (deck_height / sin_alt).min(distance / sin_alt.cos().max(0.1));
         let start = landing + Vec3::Y * (length * sin_alt);
         let along = (start - landing).normalize_or_zero();
