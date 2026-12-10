@@ -1,0 +1,387 @@
+{
+  "method": "warm A/B, then interleaved A/B/A/B; CANOPY_GAUNTLET=pair, forced 1440x900; C2 is seattle-c2 tag + the identical pair harness",
+  "poses": {
+    "ballard": "ballard_table eye 210",
+    "wallingford": "v2_slope eye 100"
+  },
+  "draw_audit": {
+    "neutral": {
+      "baked_handles": 0,
+      "base_species_handles": 6,
+      "canopy_draw_calls": 6
+    },
+    "per_tile_unquantised": {
+      "live_handles": "3092-3226",
+      "generated_over_run": "12464-16932",
+      "canopy_draw_calls": "~3092-3226"
+    },
+    "quantised": {
+      "live_handles": 247,
+      "generated": 247,
+      "canopy_draw_calls": 247,
+      "cap": 384
+    },
+    "note": "one shared cuboid mesh: each distinct material is one canopy batch/draw call"
+  },
+  "warm": {
+    "C2": {
+      "ballard_day": {
+        "avg_fps": 18.899999618530273,
+        "columns": 23036,
+        "p50_ms": 52.59000015258789,
+        "p99_ms": 65.0,
+        "samples": 95,
+        "tiles": 801
+      },
+      "ballard_night": {
+        "avg_fps": 18.100000381469727,
+        "columns": 23570,
+        "p50_ms": 54.779998779296875,
+        "p99_ms": 70.94999694824219,
+        "samples": 91,
+        "tiles": 820
+      },
+      "wallingford_day": {
+        "avg_fps": 16.5,
+        "columns": 23360,
+        "p50_ms": 60.290000915527344,
+        "p99_ms": 71.69000244140625,
+        "samples": 83,
+        "tiles": 836
+      },
+      "wallingford_night": {
+        "avg_fps": 16.100000381469727,
+        "columns": 23124,
+        "p50_ms": 62.040000915527344,
+        "p99_ms": 72.08000183105469,
+        "samples": 81,
+        "tiles": 822
+      }
+    },
+    "C3": {
+      "ballard_day": {
+        "avg_fps": 18.899999618530273,
+        "columns": 23195,
+        "p50_ms": 52.689998626708984,
+        "p99_ms": 64.66999816894531,
+        "samples": 95,
+        "tiles": 801
+      },
+      "ballard_night": {
+        "avg_fps": 18.100000381469727,
+        "columns": 23475,
+        "p50_ms": 55.2400016784668,
+        "p99_ms": 67.79000091552734,
+        "samples": 91,
+        "tiles": 814
+      },
+      "wallingford_day": {
+        "avg_fps": 16.0,
+        "columns": 23349,
+        "p50_ms": 61.369998931884766,
+        "p99_ms": 74.54000091552734,
+        "samples": 81,
+        "tiles": 833
+      },
+      "wallingford_night": {
+        "avg_fps": 15.300000190734863,
+        "columns": 23629,
+        "p50_ms": 63.66999816894531,
+        "p99_ms": 84.79000091552734,
+        "samples": 77,
+        "tiles": 839
+      }
+    }
+  },
+  "runs": {
+    "warm-A": {
+      "ballard_day": {
+        "avg_fps": 18.899999618530273,
+        "columns": 23036,
+        "p50_ms": 52.59000015258789,
+        "p99_ms": 65.0,
+        "samples": 95,
+        "tiles": 801
+      },
+      "ballard_night": {
+        "avg_fps": 18.100000381469727,
+        "columns": 23570,
+        "p50_ms": 54.779998779296875,
+        "p99_ms": 70.94999694824219,
+        "samples": 91,
+        "tiles": 820
+      },
+      "wallingford_day": {
+        "avg_fps": 16.5,
+        "columns": 23360,
+        "p50_ms": 60.290000915527344,
+        "p99_ms": 71.69000244140625,
+        "samples": 83,
+        "tiles": 836
+      },
+      "wallingford_night": {
+        "avg_fps": 16.100000381469727,
+        "columns": 23124,
+        "p50_ms": 62.040000915527344,
+        "p99_ms": 72.08000183105469,
+        "samples": 81,
+        "tiles": 822
+      }
+    },
+    "warm-B": {
+      "ballard_day": {
+        "avg_fps": 18.899999618530273,
+        "columns": 23195,
+        "p50_ms": 52.689998626708984,
+        "p99_ms": 64.66999816894531,
+        "samples": 95,
+        "tiles": 801
+      },
+      "ballard_night": {
+        "avg_fps": 18.100000381469727,
+        "columns": 23475,
+        "p50_ms": 55.2400016784668,
+        "p99_ms": 67.79000091552734,
+        "samples": 91,
+        "tiles": 814
+      },
+      "wallingford_day": {
+        "avg_fps": 16.0,
+        "columns": 23349,
+        "p50_ms": 61.369998931884766,
+        "p99_ms": 74.54000091552734,
+        "samples": 81,
+        "tiles": 833
+      },
+      "wallingford_night": {
+        "avg_fps": 15.300000190734863,
+        "columns": 23629,
+        "p50_ms": 63.66999816894531,
+        "p99_ms": 84.79000091552734,
+        "samples": 77,
+        "tiles": 839
+      }
+    },
+    "A1": {
+      "ballard_day": {
+        "avg_fps": 18.600000381469727,
+        "columns": 23548,
+        "p50_ms": 53.66999816894531,
+        "p99_ms": 64.7300033569336,
+        "samples": 94,
+        "tiles": 821
+      },
+      "ballard_night": {
+        "avg_fps": 17.899999618530273,
+        "columns": 23092,
+        "p50_ms": 55.400001525878906,
+        "p99_ms": 72.36000061035156,
+        "samples": 90,
+        "tiles": 802
+      },
+      "wallingford_day": {
+        "avg_fps": 16.0,
+        "columns": 23637,
+        "p50_ms": 62.47999954223633,
+        "p99_ms": 76.01000213623047,
+        "samples": 81,
+        "tiles": 839
+      },
+      "wallingford_night": {
+        "avg_fps": 15.800000190734863,
+        "columns": 23905,
+        "p50_ms": 63.29999923706055,
+        "p99_ms": 72.41000366210938,
+        "samples": 79,
+        "tiles": 859
+      }
+    },
+    "B1": {
+      "ballard_day": {
+        "avg_fps": 19.0,
+        "columns": 23356,
+        "p50_ms": 52.79999923706055,
+        "p99_ms": 64.86000061035156,
+        "samples": 95,
+        "tiles": 808
+      },
+      "ballard_night": {
+        "avg_fps": 17.799999237060547,
+        "columns": 23515,
+        "p50_ms": 55.970001220703125,
+        "p99_ms": 67.38999938964844,
+        "samples": 89,
+        "tiles": 814
+      },
+      "wallingford_day": {
+        "avg_fps": 16.299999237060547,
+        "columns": 23997,
+        "p50_ms": 60.61000061035156,
+        "p99_ms": 71.83000183105469,
+        "samples": 82,
+        "tiles": 854
+      },
+      "wallingford_night": {
+        "avg_fps": 15.5,
+        "columns": 23271,
+        "p50_ms": 63.939998626708984,
+        "p99_ms": 80.12000274658203,
+        "samples": 78,
+        "tiles": 827
+      }
+    },
+    "A2": {
+      "ballard_day": {
+        "avg_fps": 18.899999618530273,
+        "columns": 23208,
+        "p50_ms": 52.58000183105469,
+        "p99_ms": 64.45999908447266,
+        "samples": 95,
+        "tiles": 806
+      },
+      "ballard_night": {
+        "avg_fps": 18.100000381469727,
+        "columns": 23614,
+        "p50_ms": 54.63999938964844,
+        "p99_ms": 66.48999786376953,
+        "samples": 91,
+        "tiles": 820
+      },
+      "wallingford_day": {
+        "avg_fps": 16.399999618530273,
+        "columns": 23826,
+        "p50_ms": 60.86000061035156,
+        "p99_ms": 75.16999816894531,
+        "samples": 83,
+        "tiles": 845
+      },
+      "wallingford_night": {
+        "avg_fps": 16.0,
+        "columns": 23200,
+        "p50_ms": 61.93000030517578,
+        "p99_ms": 70.5,
+        "samples": 81,
+        "tiles": 827
+      }
+    },
+    "B2": {
+      "ballard_day": {
+        "avg_fps": 19.100000381469727,
+        "columns": 23941,
+        "p50_ms": 52.290000915527344,
+        "p99_ms": 60.959999084472656,
+        "samples": 96,
+        "tiles": 827
+      },
+      "ballard_night": {
+        "avg_fps": 17.799999237060547,
+        "columns": 23769,
+        "p50_ms": 54.97999954223633,
+        "p99_ms": 69.66000366210938,
+        "samples": 90,
+        "tiles": 831
+      },
+      "wallingford_day": {
+        "avg_fps": 16.600000381469727,
+        "columns": 23055,
+        "p50_ms": 59.45000076293945,
+        "p99_ms": 71.9800033569336,
+        "samples": 84,
+        "tiles": 822
+      },
+      "wallingford_night": {
+        "avg_fps": 16.100000381469727,
+        "columns": 23778,
+        "p50_ms": 62.16999816894531,
+        "p99_ms": 71.29000091552734,
+        "samples": 81,
+        "tiles": 847
+      }
+    }
+  },
+  "pairs": {
+    "A1_vs_B1": {
+      "ballard_day": {
+        "C2_avg_fps": 18.600000381469727,
+        "C3_avg_fps": 19.0,
+        "C2_p50": 53.66999816894531,
+        "C3_p50": 52.79999923706055,
+        "C2_p99": 64.7300033569336,
+        "C3_p99": 64.86000061035156
+      },
+      "ballard_night": {
+        "C2_avg_fps": 17.899999618530273,
+        "C3_avg_fps": 17.799999237060547,
+        "C2_p50": 55.400001525878906,
+        "C3_p50": 55.970001220703125,
+        "C2_p99": 72.36000061035156,
+        "C3_p99": 67.38999938964844
+      },
+      "wallingford_day": {
+        "C2_avg_fps": 16.0,
+        "C3_avg_fps": 16.299999237060547,
+        "C2_p50": 62.47999954223633,
+        "C3_p50": 60.61000061035156,
+        "C2_p99": 76.01000213623047,
+        "C3_p99": 71.83000183105469
+      },
+      "wallingford_night": {
+        "C2_avg_fps": 15.800000190734863,
+        "C3_avg_fps": 15.5,
+        "C2_p50": 63.29999923706055,
+        "C3_p50": 63.939998626708984,
+        "C2_p99": 72.41000366210938,
+        "C3_p99": 80.12000274658203
+      }
+    },
+    "A2_vs_B2": {
+      "ballard_day": {
+        "C2_avg_fps": 18.899999618530273,
+        "C3_avg_fps": 19.100000381469727,
+        "C2_p50": 52.58000183105469,
+        "C3_p50": 52.290000915527344,
+        "C2_p99": 64.45999908447266,
+        "C3_p99": 60.959999084472656
+      },
+      "ballard_night": {
+        "C2_avg_fps": 18.100000381469727,
+        "C3_avg_fps": 17.799999237060547,
+        "C2_p50": 54.63999938964844,
+        "C3_p50": 54.97999954223633,
+        "C2_p99": 66.48999786376953,
+        "C3_p99": 69.66000366210938
+      },
+      "wallingford_day": {
+        "C2_avg_fps": 16.399999618530273,
+        "C3_avg_fps": 16.600000381469727,
+        "C2_p50": 60.86000061035156,
+        "C3_p50": 59.45000076293945,
+        "C2_p99": 75.16999816894531,
+        "C3_p99": 71.9800033569336
+      },
+      "wallingford_night": {
+        "C2_avg_fps": 16.0,
+        "C3_avg_fps": 16.100000381469727,
+        "C2_p50": 61.93000030517578,
+        "C3_p50": 62.16999816894531,
+        "C2_p99": 70.5,
+        "C3_p99": 71.29000091552734
+      }
+    }
+  },
+  "noise_band": {
+    "C2_spread_fps": {
+      "ballard_day": 0.3,
+      "ballard_night": 0.2,
+      "wallingford_day": 0.4,
+      "wallingford_night": 0.2
+    },
+    "C3_spread_fps": {
+      "ballard_day": 0.1,
+      "ballard_night": 0.0,
+      "wallingford_day": 0.3,
+      "wallingford_night": 0.6
+    }
+  },
+  "verdict": "All four configs stay within the paired spread (~0.4 fps / ~2 ms p50); no C3 regression beyond noise. Quantisation cut live handles 3092-3226 -> 247 and stopped generation at 247."
+}

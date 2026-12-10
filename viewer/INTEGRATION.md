@@ -3159,3 +3159,47 @@ stale file is gone). Hues saturated.
 C2 debug-OFF is at or above C1 in both pairs; no debug-OFF regression. (`datasets/seattle/canopy_perf_ab.json`.)
 
 **Status:** C2.1 gates green, album legible, cap amortised. Holding for evaluation; no `seattle-c2` tag.
+
+## C3 — CANO v2 per-tile sky AO + ground glow (canopy-c3, not tagged)
+
+**Bake.** `scripts/tree_canopy_build.py` bumps CANO to v2: each 18-byte tile entry gains
+`sky_ao` and `glow` (+34 584 B; total 1 910 945 B, sha256 `2d0188c7…`). `sky_ao` is 5x5 canopy
+occlusion from column density/height; `glow` is CityPack level-2 building density/height with the
+environment.rs `1/(1+(d/1600)^2)` kernel, attenuated by the tile's own canopy. Both are 0..255 with
+255 as the v1-equivalent neutral. The reader accepts v1 and v2; v1 tiles decode `(255,255)`.
+
+**Runtime.** Quantised cache keyed by `(species, sky_ao >> 5, glow >> 5)`, at most 6x8x8 = **384**
+handles. Handles are lazy and retained for the process lifetime, so generation stops at the observed
+**247** and re-admission no longer churns materials. `TREES_LIGHT_BAKE_OFF=1` and neutral bytes return
+the original species handle, so the switch and v1 fallback are exact handle swaps.
+
+**Draw audit (forced 1440x900, Ballard table pose).**
+
+| state | live baked handles | canopy batches/draw calls |
+|---|---:|---:|
+| neutral / bake off | 0 (6 base species) | 6 |
+| per-tile (pre-quantisation) | 3 092–3 226 | ~3 092–3 226 |
+| quantised | **247** | **247** |
+
+**Paired A/B/A/B (seattle-c2 tag + same harness vs C3; warm clocks).**
+
+| config | C2 A1 | C3 B1 | C2 A2 | C3 B2 |
+|---|---:|---:|---:|---:|
+| ballard day | 18.6 / 53.7 / 64.7 | 19.0 / 52.8 / 64.9 | 18.9 / 52.6 / 64.5 | 19.1 / 52.3 / 61.0 |
+| ballard night | 17.9 / 55.4 / 72.4 | 17.8 / 56.0 / 67.4 | 18.1 / 54.6 / 66.5 | 17.8 / 55.0 / 69.7 |
+| wallingford day | 16.0 / 62.5 / 76.0 | 16.3 / 60.6 / 71.8 | 16.4 / 60.9 / 75.2 | 16.6 / 59.5 / 72.0 |
+| wallingford night | 15.8 / 63.3 / 72.4 | 15.5 / 63.9 / 80.1 | 16.0 / 61.9 / 70.5 | 16.1 / 62.2 / 71.3 |
+
+All four configs stay inside the paired spread (~0.4 fps / ~2 ms p50); no C3 regression beyond noise.
+(`datasets/seattle/canopy_perf_ab_c3.json`, `canopy_perf_c3.json`.)
+
+**Captures (all 1440x900, window forced per shot).**
+- `lightbake_day_wallingford_off.png` / `_on.png` — same V2 slope pose; the on frame darkens dense
+  ridges and opens clearings. HUD `bake off mats 0` -> `bake on mats 246`.
+- `lightbake_night_carpet_off.png` / `_on.png` — Beacon night; on darkens the forest band and keeps the
+  city edge. Per-tile variation is present but subtle at this pose; v2 can only darken forest relative
+  to C2, never brighten downtown.
+- `lightbake_dusk_seam.png` — dusk seam from altitude, bake on.
+
+**Status:** parity/v1/format/neutral/quantisation tests green (199 total), captures taken, paired guard
+within noise. Holding for evaluation; no `seattle-c3` tag.
