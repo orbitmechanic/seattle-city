@@ -188,6 +188,8 @@ enum Mode {
     GlowDusk,
     LodFlip,
     DeckAnchor,
+    CloudPair,
+    CloudCaptures,
 }
 
 impl Mode {
@@ -204,6 +206,8 @@ impl Mode {
             "glowdusk" => Some(Self::GlowDusk),
             "lodflip" => Some(Self::LodFlip),
             "deckanchor" => Some(Self::DeckAnchor),
+            "cloudpair" => Some(Self::CloudPair),
+            "cloudcaptures" => Some(Self::CloudCaptures),
             _ => None,
         }
     }
@@ -221,6 +225,8 @@ impl Mode {
             Self::GlowDusk => "canopy_glow_dusk.json",
             Self::LodFlip => "canopy_lod_decision.json",
             Self::DeckAnchor => "canopy_deck_anchor.json",
+            Self::CloudPair => "canopy_cloud_pair.json",
+            Self::CloudCaptures => "canopy_cloud_captures.json",
         }
     }
 }
@@ -265,7 +271,7 @@ fn gauntlet_setup(mut commands: Commands) {
     };
     let Some(mode) = Mode::parse(&raw) else {
         warn!(
-            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip|deckanchor)"
+            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip|deckanchor|cloudpair|cloudcaptures)"
         );
         return;
     };
@@ -694,6 +700,100 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::ForceWindow,
             Action::Wait(0.6),
             Action::Capture("decksnap_top.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Finish,
+        ],
+        Mode::CloudPair => vec![
+            Action::Canopy(true),
+            Action::Pose(BALLARD_AERIAL),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Fair),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Measure {
+                name: "ballard_fair_day",
+                secs: MEASURE_SECS,
+            },
+            Action::Weather(WeatherKind::Overcast),
+            Action::Wait(2.0),
+            Action::Measure {
+                name: "ballard_overcast_day",
+                secs: MEASURE_SECS,
+            },
+            Action::Pose(V2_SLOPE),
+            Action::Weather(WeatherKind::Fair),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Measure {
+                name: "slope_fair_day",
+                secs: MEASURE_SECS,
+            },
+            Action::Weather(WeatherKind::Overcast),
+            Action::Wait(2.0),
+            Action::Measure {
+                name: "slope_overcast_day",
+                secs: MEASURE_SECS,
+            },
+            Action::Pose(BEACON_NIGHT),
+            Action::Clock(NIGHT_MINUTE),
+            Action::Weather(WeatherKind::Clear),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(2.0),
+            Action::Measure {
+                name: "beacon_night",
+                secs: MEASURE_SECS,
+            },
+            Action::Finish,
+        ],
+        Mode::CloudCaptures => vec![
+            Action::Canopy(true),
+            Action::Pose(BALLARD_AERIAL),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Overcast),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("cloudshadows_ballard.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(V2_SLOPE),
+            Action::Weather(WeatherKind::Fair),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("cloudshadows_slope.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(BEACON_NIGHT),
+            Action::Clock(NIGHT_MINUTE),
+            Action::Weather(WeatherKind::Clear),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(2.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("cloudshadows_night_identity.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(SEAM_DUSK),
+            Action::Clock(17.5 * 60.0),
+            Action::Weather(WeatherKind::Fair),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("cloudshadows_beams.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(DECK_TOP),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Overcast),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("cloudshadows_drift_0.png"),
+            Action::Wait(4.0),
+            Action::Capture("cloudshadows_drift_1.png"),
+            Action::Wait(4.0),
+            Action::Capture("cloudshadows_drift_2.png"),
+            Action::Wait(4.0),
+            Action::Capture("cloudshadows_drift_3.png"),
+            Action::Wait(4.0),
+            Action::Capture("cloudshadows_drift_4.png"),
+            Action::Wait(4.0),
+            Action::Capture("cloudshadows_drift_5.png"),
             Action::Wait(CAPTURE_WAIT),
             Action::Finish,
         ],
@@ -1222,6 +1322,8 @@ fn finish(world: &mut World, state: &mut Gauntlet) {
             Mode::GlowDusk => "glowdusk",
             Mode::LodFlip => "lodflip",
             Mode::DeckAnchor => "deckanchor",
+            Mode::CloudPair => "cloudpair",
+            Mode::CloudCaptures => "cloudcaptures",
         }),
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

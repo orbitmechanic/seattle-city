@@ -1,0 +1,44 @@
+{
+  "ballard_fair_day": {
+    "avg_fps": 16.799999237060547,
+    "columns": 23962,
+    "p50_ms": 59.75,
+    "p99_ms": 77.06999969482422,
+    "samples": 84,
+    "tiles": 827
+  },
+  "ballard_overcast_day": {
+    "avg_fps": 15.699999809265137,
+    "columns": 23870,
+    "p50_ms": 64.2699966430664,
+    "p99_ms": 73.47000122070312,
+    "samples": 79,
+    "tiles": 830
+  },
+  "beacon_night": {
+    "avg_fps": 15.300000190734863,
+    "columns": 23474,
+    "p50_ms": 64.69999694824219,
+    "p99_ms": 78.63999938964844,
+    "samples": 77,
+    "tiles": 861
+  },
+  "finished": true,
+  "mode": "cloudpair",
+  "slope_fair_day": {
+    "avg_fps": 15.800000190734863,
+    "columns": 23755,
+    "p50_ms": 63.58000183105469,
+    "p99_ms": 73.41000366210938,
+    "samples": 79,
+    "tiles": 843
+  },
+  "slope_overcast_day": {
+    "avg_fps": 15.5,
+    "columns": 23486,
+    "p50_ms": 64.0,
+    "p99_ms": 79.68000030517578,
+    "samples": 78,
+    "tiles": 837
+  }
+}

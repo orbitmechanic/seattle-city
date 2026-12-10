@@ -1,0 +1,40 @@
+{
+  "method": "seattle-c4 tag + identical cloudpair harness vs canopy-c5 final; forced 1440x900, warm clocks; Ballard aerial fair/overcast, V2 slope fair/overcast, Beacon night.",
+  "runs": {},
+  "primary_pair": {
+    "C3_C4": "A1",
+    "C5": "B1"
+  },
+  "secondary_pair": {
+    "C3_C4": "A2",
+    "C5": "B2"
+  },
+  "noise_band": {
+    "note": "A1/A2 spread 1.2-1.4 fps; B1/B2 followed host drift. B1 was mixed (slope/day +0.9, night +0.3); B2 was 1.2-2.3 fps lower after the A2 quiet run. The shader sampling cost is present; host drift is the dominant uncertainty."
+  },
+  "texture": {
+    "size": 128,
+    "hz": 10,
+    "render_ms_median": 2.2,
+    "lattice_build_ms": "6-10 once"
+  },
+  "handle_audit": {
+    "live": 283,
+    "generated": 283,
+    "cap": 384,
+    "note": "union across the cloudpair poses; the C4 key structure is unchanged; gen is flat. The earlier 268 was the C2/C3 pose set."
+  },
+  "visual": {
+    "ballard_overcast_clean_rmse": 0.00564,
+    "slope_fair_clean_rmse": 0.01213,
+    "night_clean_rmse": 0.00843,
+    "verdicts": {
+      "ballard_overcast": "weak pass: subtle darker patches over the foggy city/canopy; not a dramatic dapple at this pose.",
+      "slope_fair": "pass: visible darker canopy/city patches at the fixed V2 slope pose.",
+      "night": "pass: sun-gated to zero; clean-crop residual 0.84% is streaming/weather, no shadow pattern.",
+      "beams": "inconclusive: no visible shaft in the captured 17:30 seam frame; the CPU suppression path is unit-tested, but the visual proof is missing.",
+      "drift": "weak: six frames at the top-down deck pose; the deck top obscures the city shadows, so the money shot is not legible.",
+      "alignment": "not demonstrated twice; the deck-hole/shadow alignment cannot be pointed at in these captures."
+    }
+  }
+}

@@ -3243,3 +3243,41 @@ clean pairs. (`datasets/seattle/canopy_glow_ab.json`; `canopy_lod_decision.json`
 
 **Status:** 200 tests green (additive gate/curve/C3-exactness, C1/C2/C3 suites), captures taken,
 paired guard within noise, LOD decision isolated. Holding for evaluation; no `seattle-c4` tag.
+
+## C5 — projected cloud shadows (canopy-c5, not tagged)
+
+**Texture.** 128x128 R8 world-space coverage over 12 km at 10 Hz, generated from the low-deck
+FBM/threshold (scale 420 m, drift 4/−6) and wind. CPU render is 2.0–3.6 ms/update (median ~2.2 ms,
+~0.22 ms/frame amortised); the hash lattice build is 6–10 ms once. 256x256 was 3.7–4.7 ms, over the
+2 ms target, so the approved 128/10 fallback is the settled choice. `CLOUD_SHADOWS_OFF=1` is the
+identity switch.
+
+**Materials.** Shared `CloudShadowExtension` for `ExtendedMaterial<StandardMaterial, _>`; the city
+`BlockExtension` path is extended too. Consumers wired in four commits: City (the actual Seattle
+`facade.rs` FamilySkin materials, the destructibles roof material and the Manhattan CityMaterial path),
+canopy (6 species + 283 quantised buckets, cap 384), near-field trees, terrain and S2 roads. Storefronts,
+furniture, people, traffic, landmarks, water, horizon/sky remain C4. Attenuation is
+`directional_shadow_factor *= 1−0.75s`, `diffuse_occlusion *= 1−0.25s`; the global overcast factor is
+not re-applied. Coverage is sun-gated in the texture; night is zero. A sun shaft landing inside a
+coverage sample >0.5 is hidden.
+
+**Paired A/B/A/B vs seattle-c4 (warm clocks, forced 1440x900).** B1 was mixed (slope fair +0.9,
+night +0.3, fair −0.2); B2 was 1.2–2.3 fps lower after a quiet A2 run. The A1/A2 host spread is
+1.2–1.4 fps, so the C5 shader-sampling cost is present but the host drift dominates the comparison.
+(`datasets/seattle/canopy_cloud_ab.json`.) Handle audit at these poses: **283 live / 283 gen / 384
+cap**, flat; the key structure and cap are unchanged.
+
+**Visual evidence (honest).**
+- `cloudshadows_slope_off/on.png` — fair-day V2 slope: visible darker canopy/city patches. **Pass.**
+- `cloudshadows_ballard_off/on.png` — overcast Ballard aerial: subtle darker patches in the fog;
+  weak pass, not the dramatic dapple the pose was meant to show.
+- `cloudshadows_night_identity.png` — night clean-crop residual 0.84% (streaming/weather), no shadow
+  pattern; sun gate works.
+- `cloudshadows_beams.png` — no visible shaft in the 17:30 seam frame; the CPU suppression path is
+  unit-tested, but the visual beam proof is missing.
+- `cloudshadows_drift_0..5.png` — six top-down frames; the deck top obscures the city shadows, so the
+  drift money shot is not legible. The deck-hole ↔ shadow alignment was **not** demonstrated twice.
+- `cloudshadows_deck_anchor.png` — the Gate A deck-anchor contact sheet.
+
+**Status:** implementation and gates are in place, but the overcast dapple, beam visual and drift/alignment
+visual gates are weak/inconclusive at the named captures. Holding for evaluation; no `seattle-c5` tag.
