@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-12-08T22:41:25Z",
+  "generated_utc": "2026-12-10T04:25:27Z",
   "input": {
     "path": "assets/datasets/seattle_trees.bin",
     "sha256": "b2a514289e3b53eb4dd505483476251aeca51c2934d2d806b70d9f4316203948",
@@ -11,19 +11,21 @@
   "pack": {
     "path": "assets/datasets/seattle.citypack",
     "sha256": "9a589cd4f5af5181f9fd89ca67f2ce0b43b19f48ad9be4a0ad7a4430d19e251e",
-    "nodes": 1101
+    "nodes": 1101,
+    "neighbourhoods": 1096
   },
   "output": {
     "path": "assets/datasets/seattle_canopy.bin",
-    "sha256": "07ee1b37f18a2924e57125abd63564df059807783f6df32c858e47fca297701a",
-    "bytes": 1876361,
+    "sha256": "2d0188c79299252f8b4a6665cd94a6ab7d56dd20779639e0d2ee23f118101c98",
+    "bytes": 1910945,
     "magic": "CANO",
-    "version": 1,
+    "version": 2,
     "header_bytes": 24,
-    "tile_bytes": 16,
+    "tile_bytes": 18,
     "column_bytes": 5,
     "tiles": 17292,
-    "columns": 319933
+    "columns": 319933,
+    "shading_bytes": 34584
   },
   "grid": {
     "tile_m": 140.0,
@@ -69,5 +71,229 @@
       "129-256": 40
     }
   },
-  "seconds": 7.22
+  "shading": {
+    "neutral": 255,
+    "neutral_rule": "v1 tiles decode as (255, 255), which is the v1-equivalent no-op",
+    "sky_ao": {
+      "definition": "canopy skylight openness: 255 = open/no darkening, low = dense tall neighbourhood; 5x5 tile occlusion, weight 1/(1+(dx^2+dz^2)/4), mass = density*(mean_height_m/30), mapped 255*clamp(1-occ/2.2,0,1)",
+      "min": 0,
+      "p10": 98,
+      "p50": 193,
+      "p90": 236,
+      "max": 255,
+      "histogram": {
+        "0-15": 171,
+        "16-31": 134,
+        "32-47": 176,
+        "48-63": 266,
+        "64-79": 366,
+        "80-95": 511,
+        "96-111": 771,
+        "112-127": 1131,
+        "128-143": 1463,
+        "144-159": 1354,
+        "160-175": 997,
+        "176-191": 1181,
+        "192-207": 1965,
+        "208-223": 2505,
+        "224-239": 3080,
+        "240-255": 1221
+      },
+      "darkest_tiles": [
+        {
+          "tile_x": -34,
+          "tile_z": -31,
+          "value": 0
+        },
+        {
+          "tile_x": -29,
+          "tile_z": 10,
+          "value": 0
+        },
+        {
+          "tile_x": -29,
+          "tile_z": 11,
+          "value": 0
+        },
+        {
+          "tile_x": -28,
+          "tile_z": 10,
+          "value": 0
+        },
+        {
+          "tile_x": -28,
+          "tile_z": 11,
+          "value": 0
+        },
+        {
+          "tile_x": -28,
+          "tile_z": 12,
+          "value": 0
+        },
+        {
+          "tile_x": -28,
+          "tile_z": 21,
+          "value": 0
+        },
+        {
+          "tile_x": -28,
+          "tile_z": 22,
+          "value": 0
+        }
+      ],
+      "brightest_tiles": [
+        {
+          "tile_x": -9,
+          "tile_z": 108,
+          "value": 255
+        },
+        {
+          "tile_x": -46,
+          "tile_z": 256,
+          "value": 255
+        },
+        {
+          "tile_x": -51,
+          "tile_z": 264,
+          "value": 255
+        },
+        {
+          "tile_x": -56,
+          "tile_z": 267,
+          "value": 255
+        },
+        {
+          "tile_x": 70,
+          "tile_z": 27,
+          "value": 254
+        },
+        {
+          "tile_x": 43,
+          "tile_z": -65,
+          "value": 254
+        },
+        {
+          "tile_x": 23,
+          "tile_z": 86,
+          "value": 254
+        },
+        {
+          "tile_x": 4,
+          "tile_z": 84,
+          "value": 254
+        }
+      ]
+    },
+    "glow": {
+      "definition": "city-light retention under the canopy: 255 = unattenuated (v1-equivalent), low = dense canopy / no city; CityPack level-2 neighbourhoods, density*1e6*clamp(mean_height_m/32,0,2.6)*1/(1+(d/1600)^2), normalised by 60000, sqrt, times clamp(1-0.9*min(1,density*mean_height_m/15),0,1)",
+      "min": 14,
+      "p10": 84,
+      "p50": 139,
+      "p90": 182,
+      "max": 242,
+      "histogram": {
+        "0-15": 4,
+        "16-31": 38,
+        "32-47": 41,
+        "48-63": 138,
+        "64-79": 869,
+        "80-95": 2359,
+        "96-111": 1599,
+        "112-127": 1757,
+        "128-143": 2838,
+        "144-159": 3201,
+        "160-175": 2090,
+        "176-191": 1273,
+        "192-207": 639,
+        "208-223": 348,
+        "224-239": 94,
+        "240-255": 4
+      },
+      "darkest_tiles": [
+        {
+          "tile_x": -20,
+          "tile_z": 67,
+          "value": 14
+        },
+        {
+          "tile_x": -20,
+          "tile_z": 68,
+          "value": 14
+        },
+        {
+          "tile_x": -20,
+          "tile_z": 69,
+          "value": 14
+        },
+        {
+          "tile_x": 2,
+          "tile_z": 67,
+          "value": 15
+        },
+        {
+          "tile_x": -28,
+          "tile_z": 21,
+          "value": 16
+        },
+        {
+          "tile_x": -27,
+          "tile_z": 21,
+          "value": 16
+        },
+        {
+          "tile_x": 23,
+          "tile_z": -79,
+          "value": 16
+        },
+        {
+          "tile_x": -18,
+          "tile_z": -18,
+          "value": 17
+        }
+      ],
+      "brightest_tiles": [
+        {
+          "tile_x": -18,
+          "tile_z": -47,
+          "value": 242
+        },
+        {
+          "tile_x": -17,
+          "tile_z": -47,
+          "value": 241
+        },
+        {
+          "tile_x": -19,
+          "tile_z": -47,
+          "value": 240
+        },
+        {
+          "tile_x": -21,
+          "tile_z": -49,
+          "value": 240
+        },
+        {
+          "tile_x": -17,
+          "tile_z": -44,
+          "value": 238
+        },
+        {
+          "tile_x": -11,
+          "tile_z": -48,
+          "value": 237
+        },
+        {
+          "tile_x": -20,
+          "tile_z": -49,
+          "value": 237
+        },
+        {
+          "tile_x": -21,
+          "tile_z": -47,
+          "value": 237
+        }
+      ]
+    }
+  },
+  "seconds": 18.8
 }

@@ -23,16 +23,44 @@ Aggregation rules
   western_red_cedar (1) 40% by a second position hash, otherwise the record's
   own species with broadleaf/ornamental clamped to >= 2.
 
-CANO v1 layout (little-endian)
+CANO v2 layout (little-endian)
 ------------------------------
     header  24 bytes
-        magic "CANO" | u16 version=1 | u16 tile_cm=14000 | u8 cols=16
+        magic "CANO" | u16 version=2 | u16 tile_cm=14000 | u8 cols=16
         u8 stride=5 | u32 tile_count | u32 column_count | u32 header_bytes=24
         u16 reserved=0
-    tiles   16 bytes each, sorted by (tile_x, tile_z)
+    tiles   18 bytes each, sorted by (tile_x, tile_z)
         i32 tile_x | i32 tile_z | u32 first_column | u32 column_count
+        u8 sky_ao | u8 glow
     columns 5 bytes each, sorted by (col_z, col_x) inside a tile
         u8 col_x | u8 col_z | u16 height_cm | u8 species
+
+CANO v1 is still accepted by readers: it is identical minus the two shading
+bytes per tile, and a v1 tile takes the neutral shading (255, 255).
+
+Shading channels (v2)
+---------------------
+Both bytes are 0..255 multipliers where 255 is the v1-equivalent no-op.
+
+- `sky_ao` is the tile's openness to skylight, computed from the canopy itself.
+  For a 5 x 5 tile neighbourhood (the tile and two rings around it), every
+  occupied tile contributes `density * (mean_height_m / 30)` weighted by
+  `1 / (1 + (dx^2 + dz^2) / 4)`. `density` is `columns / 256` and the mean
+  height is the tallest-per-cell canopy mean. The weighted occlusion is mapped
+  linearly: `255 * clamp(1 - occlusion / 2.2, 0, 1)`. Dense tall ridges read
+  dark inside; clearings read bright. Deterministic f64 arithmetic only.
+
+- `glow` is how much city light originating under and near the tile survives
+  the tile's own canopy. It is the same source of truth `environment.rs` uses
+  for camera `city_glow`, specialised per tile: every CityPack neighbourhood
+  (level 2) contributes `building_density * 1e6 * height_mass`, with
+  `height_mass = clamp(mean_height_m / 32, 0, 2.6)` and the same
+  `1 / (1 + (d / 1600)^2)` distance kernel, where `d` is the distance from the
+  tile centre to the neighbourhood rectangle (0 inside). The raw field is
+  normalised by 60 000, square-rooted to spread the low end, and multiplied by
+  the canopy transmission `clamp(1 - 0.9 * min(1, density * mean_height_m /
+  15), 0, 1)`. Downtown-adjacent sparse canopy reads high; dense forest and
+  water/park-adjacent tiles read near zero. Deterministic f64 arithmetic only.
 
 Outputs
 -------
@@ -66,14 +94,25 @@ REPORT = os.path.join(ROOT, "datasets/seattle/canopy_report.json")
 MANIFEST = os.path.join(ROOT, "datasets/seattle/manifest.json")
 
 MAGIC = b"CANO"
-VERSION = 1
+VERSION = 2
 TILE_M = 140.0
 TILE_CM = 14_000
 COLS = 16
 CELL_CM = 875  # 8.75 m
 COLUMN_STRIDE = 5
 HEADER_BYTES = 24
-TILE_BYTES = 16
+TILE_BYTES = 18
+TILE_BYTES_V1 = 16
+# Shading bake tuning (see the module docstring for the exact formulas).
+AO_RADIUS = 2
+AO_REFERENCE = 2.2
+GLOW_REFERENCE = 60_000.0
+GLOW_KERNEL_M = 1_600.0
+GLOW_HEIGHT_REF_M = 32.0
+GLOW_HEIGHT_MAX = 2.6
+GLOW_CANOPY_REF_M = 15.0
+GLOW_CANOPY_BLOCK = 0.9
+NEUTRAL_SHADE = 255
 
 SPECIES = [
     "douglas_fir",
@@ -131,8 +170,8 @@ def canopy_species(x: float, z: float, record_species: int) -> int:
     return max(record_species, 2)
 
 
-def pack_centers_cm(path: str) -> list[tuple[int, int, float, float]]:
-    """CityPack v2 node centres: (cm_x, cm_z, f32_x, f32_z) per node."""
+def pack_nodes(path: str) -> list[dict]:
+    """CityPack v2 node directory with the fields the shading bake needs."""
     with open(path, "rb") as handle:
         data = handle.read()
     if data[:4] != b"CDPK":
@@ -142,17 +181,38 @@ def pack_centers_cm(path: str) -> list[tuple[int, int, float, float]]:
     )
     if version != 2:
         raise SystemExit(f"unsupported citypack version {version}")
-    centers = []
+    nodes = []
     pos = 26
     for _ in range(node_count):
+        level = data[pos]
+        buildings = struct.unpack_from("<I", data, pos + 11)[0]
         cx, cz = struct.unpack_from("<ff", data, pos + 19)
-        centers.append((round(cx * 100.0), round(cz * 100.0), cx, cz))
-        pos += 50
-        name_len = data[pos]
-        pos += 1 + name_len + 8
-    if len(centers) != node_count:
+        x0, z0, x1, z1 = struct.unpack_from("<ffff", data, pos + 27)
+        height_cm = struct.unpack_from("<H", data, pos + 43)[0]
+        name_len = data[pos + 50]
+        name = data[pos + 51 : pos + 51 + name_len].decode("utf-8", "replace")
+        nodes.append(
+            {
+                "level": level,
+                "buildings": buildings,
+                "cx": cx,
+                "cz": cz,
+                "cx_cm": round(cx * 100.0),
+                "cz_cm": round(cz * 100.0),
+                "x0": x0,
+                "z0": z0,
+                "x1": x1,
+                "z1": z1,
+                "mean_height_m": float(np.float32(height_cm) / np.float32(100.0)),
+                "name": name,
+            }
+        )
+        pos += 59 + name_len
+    if len(nodes) != node_count:
         raise SystemExit("citypack node directory truncated")
-    return centers
+    if pos != header_bytes:
+        raise SystemExit(f"citypack directory ended at {pos}, header says {header_bytes}")
+    return nodes
 
 
 def load_trees(path: str) -> tuple[bytes, list[tuple[int, int]], int]:
@@ -174,18 +234,20 @@ def load_trees(path: str) -> tuple[bytes, list[tuple[int, int]], int]:
 
 
 def aggregate(
-    data: bytes, directory: list[tuple[int, int]], centers: list[tuple[int, int, float, float]]
+    data: bytes, directory: list[tuple[int, int]], nodes: list[dict]
 ) -> tuple[dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]], dict[str, int]]:
-    if len(centers) < len(directory):
+    if len(nodes) < len(directory):
         raise SystemExit(
-            f"citypack has {len(centers)} nodes, tree dataset has {len(directory)}"
+            f"citypack has {len(nodes)} nodes, tree dataset has {len(directory)}"
         )
     tiles: dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]] = {}
     stats = {"records": 0, "skipped": 0}
     for node_index, (offset, count) in enumerate(directory):
         if count == 0:
             continue
-        center_cm_x, center_cm_z, center_x, center_z = centers[node_index]
+        node = nodes[node_index]
+        center_cm_x, center_cm_z = node["cx_cm"], node["cz_cm"]
+        center_x, center_z = node["cx"], node["cz"]
         at = offset
         for _ in range(count):
             if at + 10 > len(data):
@@ -215,7 +277,86 @@ def aggregate(
     return tiles, stats
 
 
-def serialize(tiles: dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]]) -> bytes:
+def round_half_away(value: float) -> int:
+    """Round to nearest integer, ties away from zero (f64)."""
+    return math.floor(value + 0.5) if value >= 0.0 else math.ceil(value - 0.5)
+
+
+def tile_stats(
+    cells: dict[tuple[int, int], tuple[int, int]] | None,
+) -> tuple[float, float]:
+    """(canopy density, mean height in metres) for one tile's columns.
+
+    Mean height is summed in the serialised (col_z, col_x) order so the Python
+    bake and the Rust parity test can reproduce the same f64 bits.
+    """
+    if not cells:
+        return (0.0, 0.0)
+    ordered = sorted(cells.items(), key=lambda item: (item[0][1], item[0][0]))
+    density = len(ordered) / 256.0
+    mean_height_m = sum(height_cm for (_cell, (height_cm, _species)) in ordered)
+    mean_height_m = mean_height_m / len(ordered) / 100.0
+    return (density, mean_height_m)
+
+
+def compute_sky_ao(
+    tiles: dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]],
+) -> dict[tuple[int, int], int]:
+    """Per-tile skylight openness from the canopy neighbourhood (0..255)."""
+    shading: dict[tuple[int, int], int] = {}
+    for tile_x, tile_z in sorted(tiles):
+        occlusion = 0.0
+        for dx in range(-AO_RADIUS, AO_RADIUS + 1):
+            for dz in range(-AO_RADIUS, AO_RADIUS + 1):
+                density, mean_height_m = tile_stats(tiles.get((tile_x + dx, tile_z + dz)))
+                mass = density * (mean_height_m / 30.0)
+                weight = 1.0 / (1.0 + (dx * dx + dz * dz) / 4.0)
+                occlusion += weight * mass
+        openness = min(max(1.0 - occlusion / AO_REFERENCE, 0.0), 1.0)
+        shading[(tile_x, tile_z)] = round_half_away(255.0 * openness)
+    return shading
+
+
+def compute_glow(
+    tiles: dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]],
+    nodes: list[dict],
+) -> dict[tuple[int, int], int]:
+    """Per-tile city-light retention under the canopy (0..255)."""
+    sources: list[tuple[float, float, float, float, float, float]] = []
+    for node in nodes:
+        if node["level"] != 2:
+            continue
+        x0, z0, x1, z1 = node["x0"], node["z0"], node["x1"], node["z1"]
+        area = max((x1 - x0) * (z1 - z0), 1.0)
+        density = node["buildings"] / area
+        height_mass = min(max(node["mean_height_m"] / GLOW_HEIGHT_REF_M, 0.0), GLOW_HEIGHT_MAX)
+        sources.append((x0, z0, x1, z1, density, height_mass))
+    shading: dict[tuple[int, int], int] = {}
+    kernel_scale = GLOW_KERNEL_M * GLOW_KERNEL_M
+    for tile_x, tile_z in sorted(tiles):
+        centre_x = tile_x * TILE_M + TILE_M * 0.5
+        centre_z = tile_z * TILE_M + TILE_M * 0.5
+        raw = 0.0
+        for x0, z0, x1, z1, density, height_mass in sources:
+            dx = max(x0 - centre_x, 0.0, centre_x - x1)
+            dz = max(z0 - centre_z, 0.0, centre_z - z1)
+            kernel = 1.0 / (1.0 + (dx * dx + dz * dz) / kernel_scale)
+            raw += density * 1.0e6 * height_mass * kernel
+        density, mean_height_m = tile_stats(tiles[(tile_x, tile_z)])
+        block = min(1.0, density * (mean_height_m / GLOW_CANOPY_REF_M))
+        transmission = max(0.0, 1.0 - GLOW_CANOPY_BLOCK * block)
+        normalised = min(max(raw / GLOW_REFERENCE, 0.0), 1.0)
+        shading[(tile_x, tile_z)] = round_half_away(
+            255.0 * math.sqrt(normalised) * transmission
+        )
+    return shading
+
+
+def serialize(
+    tiles: dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]],
+    sky_ao: dict[tuple[int, int], int],
+    glow: dict[tuple[int, int], int],
+) -> bytes:
     keys = sorted(tiles)
     columns = 0
     for key in keys:
@@ -232,46 +373,69 @@ def serialize(tiles: dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]
         ordered = sorted(cells.items(), key=lambda item: (item[0][1], item[0][0]))
         for (col_x, col_z), (height_cm, species) in ordered:
             body += struct.pack("<BBHB", col_x, col_z, height_cm, species)
-        out += struct.pack("<iiII", tile_x, tile_z, first, len(ordered))
+        out += struct.pack(
+            "<iiIIBB",
+            tile_x,
+            tile_z,
+            first,
+            len(ordered),
+            sky_ao[(tile_x, tile_z)],
+            glow[(tile_x, tile_z)],
+        )
         first += len(ordered)
     out += body
     return bytes(out)
 
 
-def parse_canopy(data: bytes) -> tuple[dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]], dict]:
+def parse_canopy(
+    data: bytes,
+) -> tuple[
+    dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]],
+    dict[tuple[int, int], tuple[int, int]],
+    dict,
+]:
     if len(data) < HEADER_BYTES or data[:4] != MAGIC:
         raise SystemExit("bad canopy magic")
     version, tile_cm, cols, stride, tile_count, column_count, header_bytes, _res = struct.unpack_from(
         "<HHBBIIIH", data, 4
     )
-    if version != VERSION or tile_cm != TILE_CM or cols != COLS or stride != COLUMN_STRIDE:
+    if version not in (1, 2) or tile_cm != TILE_CM or cols != COLS or stride != COLUMN_STRIDE:
         raise SystemExit("unsupported canopy layout")
     if header_bytes != HEADER_BYTES:
         raise SystemExit("unexpected canopy header size")
-    expect = HEADER_BYTES + tile_count * TILE_BYTES + column_count * COLUMN_STRIDE
+    tile_bytes = TILE_BYTES if version == 2 else TILE_BYTES_V1
+    expect = HEADER_BYTES + tile_count * tile_bytes + column_count * COLUMN_STRIDE
     if len(data) != expect:
         raise SystemExit(f"canopy size {len(data)} != expected {expect}")
     tiles: dict[tuple[int, int], dict[tuple[int, int], tuple[int, int]]] = {}
+    shading: dict[tuple[int, int], tuple[int, int]] = {}
     at = header_bytes
     for _ in range(tile_count):
         tile_x, tile_z, first, count = struct.unpack_from("<iiII", data, at)
-        at += TILE_BYTES
+        if version == 2:
+            sky_ao, glow = struct.unpack_from("<BB", data, at + 16)
+        else:
+            sky_ao, glow = NEUTRAL_SHADE, NEUTRAL_SHADE
+        at += tile_bytes
         cells = {}
-        base = HEADER_BYTES + tile_count * TILE_BYTES + first * COLUMN_STRIDE
+        base = HEADER_BYTES + tile_count * tile_bytes + first * COLUMN_STRIDE
         for index in range(count):
             col_x, col_z, height_cm, species = struct.unpack_from(
                 "<BBHB", data, base + index * COLUMN_STRIDE
             )
             cells[(col_x, col_z)] = (height_cm, species)
         tiles[(tile_x, tile_z)] = cells
+        shading[(tile_x, tile_z)] = (sky_ao, glow)
     meta = {
+        "version": version,
         "tiles": tile_count,
         "columns": column_count,
         "header_bytes": header_bytes,
-        "tile_bytes": TILE_BYTES,
+        "tile_bytes": tile_bytes,
         "column_bytes": COLUMN_STRIDE,
+        "neutral_shade": NEUTRAL_SHADE if version == 1 else None,
     }
-    return tiles, meta
+    return tiles, shading, meta
 
 
 def histogram(values: list[int]) -> dict[str, int]:
@@ -281,6 +445,40 @@ def histogram(values: list[int]) -> dict[str, int]:
         count = sum(1 for value in values if low <= value <= high)
         out[f"{low}-{high}"] = count
     return out
+
+
+def byte_histogram(values: list[int]) -> dict[str, int]:
+    """16-wide histogram over the 0..255 shading range."""
+    out: dict[str, int] = {}
+    for low in range(0, 256, 16):
+        high = low + 15
+        out[f"{low}-{high}"] = sum(1 for value in values if low <= value <= high)
+    return out
+
+
+def channel_report(
+    shading: dict[tuple[int, int], int], index: int, definition: str
+) -> dict:
+    values = [value[index] for value in shading.values()]
+    ordered = sorted(values)
+    low = [(key, value[index]) for key, value in shading.items()]
+    low.sort(key=lambda item: (item[1], item[0]))
+    return {
+        "definition": definition,
+        "min": ordered[0] if ordered else 0,
+        "p10": ordered[len(ordered) // 10] if ordered else 0,
+        "p50": ordered[len(ordered) // 2] if ordered else 0,
+        "p90": ordered[(len(ordered) * 9) // 10] if ordered else 0,
+        "max": ordered[-1] if ordered else 0,
+        "histogram": byte_histogram(values),
+        "darkest_tiles": [
+            {"tile_x": key[0], "tile_z": key[1], "value": value} for key, value in low[:8]
+        ],
+        "brightest_tiles": [
+            {"tile_x": key[0], "tile_z": key[1], "value": value}
+            for key, value in reversed(low[-8:])
+        ],
+    }
 
 
 def percentiles(values: list[int]) -> dict[str, float | int]:
@@ -299,10 +497,13 @@ def percentiles(values: list[int]) -> dict[str, float | int]:
 
 def build(args: argparse.Namespace) -> tuple[bytes, dict]:
     started = time.time()
-    centers = pack_centers_cm(args.pack)
+    nodes = pack_nodes(args.pack)
     data, directory, total = load_trees(args.trees)
-    tiles, stats = aggregate(data, directory, centers)
-    blob = serialize(tiles)
+    tiles, stats = aggregate(data, directory, nodes)
+    sky_ao = compute_sky_ao(tiles)
+    glow = compute_glow(tiles, nodes)
+    blob = serialize(tiles, sky_ao, glow)
+    shading = {key: (sky_ao[key], glow[key]) for key in tiles}
 
     columns = sum(len(cells) for cells in tiles.values())
     species_counts = [0] * len(SPECIES)
@@ -327,7 +528,8 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
         "pack": {
             "path": os.path.relpath(args.pack, ROOT),
             "sha256": sha256(args.pack),
-            "nodes": len(centers),
+            "nodes": len(nodes),
+            "neighbourhoods": sum(1 for node in nodes if node["level"] == 2),
         },
         "output": {
             "path": os.path.relpath(args.out, ROOT),
@@ -340,6 +542,7 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
             "column_bytes": COLUMN_STRIDE,
             "tiles": len(tiles),
             "columns": columns,
+            "shading_bytes": len(tiles) * (TILE_BYTES - TILE_BYTES_V1),
         },
         "grid": {
             "tile_m": TILE_M,
@@ -368,6 +571,25 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
             "columns_mean": round(sum(per_tile) / len(per_tile), 3) if per_tile else 0.0,
             "occupancy_histogram": histogram(per_tile),
         },
+        "shading": {
+            "neutral": NEUTRAL_SHADE,
+            "neutral_rule": "v1 tiles decode as (255, 255), which is the v1-equivalent no-op",
+            "sky_ao": channel_report(
+                shading,
+                0,
+                "canopy skylight openness: 255 = open/no darkening, low = dense tall "
+                "neighbourhood; 5x5 tile occlusion, weight 1/(1+(dx^2+dz^2)/4), "
+                "mass = density*(mean_height_m/30), mapped 255*clamp(1-occ/2.2,0,1)",
+            ),
+            "glow": channel_report(
+                shading,
+                1,
+                "city-light retention under the canopy: 255 = unattenuated (v1-equivalent), "
+                "low = dense canopy / no city; CityPack level-2 neighbourhoods, "
+                "density*1e6*clamp(mean_height_m/32,0,2.6)*1/(1+(d/1600)^2), "
+                "normalised by 60000, sqrt, times clamp(1-0.9*min(1,density*mean_height_m/15),0,1)",
+            ),
+        },
         "seconds": round(time.time() - started, 2),
     }
     return blob, report
@@ -381,11 +603,14 @@ def update_manifest(report: dict) -> None:
         "path": output["path"],
         "report": os.path.relpath(REPORT, ROOT),
         "sha256": output["sha256"],
+        "version": output["version"],
         "tiles": output["tiles"],
         "columns": output["columns"],
         "tile_m": TILE_M,
         "cols": COLS,
-        "keyed_by": "world tile (140 m) / 16x16 column grid, precomputed from seattle_trees.bin",
+        "channels": ["sky_ao", "glow"],
+        "neutral_shade": NEUTRAL_SHADE,
+        "keyed_by": "world tile (140 m) / 16x16 column grid, precomputed from seattle_trees.bin; v2 adds per-tile sky_ao + glow",
     }
     counts = manifest.setdefault("counts", {})
     counts["seattle_canopy_tiles"] = output["tiles"]
@@ -412,15 +637,23 @@ def main() -> None:
             raise SystemExit(f"--check: missing {args.out}")
         on_disk = open(args.out, "rb").read()
         if on_disk != blob:
-            parsed, _meta = parse_canopy(on_disk)
-            fresh, _stats = aggregate(
-                *load_trees(args.trees)[0:2], pack_centers_cm(args.pack)
-            )
+            parsed, parsed_shading, parsed_meta = parse_canopy(on_disk)
+            check_nodes = pack_nodes(args.pack)
+            fresh, _stats = aggregate(*load_trees(args.trees)[0:2], check_nodes)
+            fresh_ao = compute_sky_ao(fresh)
+            fresh_glow = compute_glow(fresh, check_nodes)
             missing = set(fresh) - set(parsed)
             extra = set(parsed) - set(fresh)
             differing = sum(1 for key in fresh if parsed.get(key) != fresh[key])
+            differing_shade = sum(
+                1
+                for key in fresh
+                if parsed_shading.get(key) != (fresh_ao[key], fresh_glow[key])
+            )
             raise SystemExit(
-                f"--check: bin differs (missing={len(missing)} extra={len(extra)} tiles={differing})"
+                f"--check: bin differs (on-disk v{parsed_meta['version']}, "
+                f"missing={len(missing)} extra={len(extra)} tiles={differing} "
+                f"shading={differing_shade})"
             )
         log(f"check: {os.path.relpath(args.out, ROOT)} matches {report['output']['sha256']}")
         return

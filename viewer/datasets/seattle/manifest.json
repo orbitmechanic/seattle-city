@@ -496,12 +496,18 @@
     "canopy": {
       "path": "assets/datasets/seattle_canopy.bin",
       "report": "datasets/seattle/canopy_report.json",
-      "sha256": "07ee1b37f18a2924e57125abd63564df059807783f6df32c858e47fca297701a",
+      "sha256": "2d0188c79299252f8b4a6665cd94a6ab7d56dd20779639e0d2ee23f118101c98",
+      "version": 2,
       "tiles": 17292,
       "columns": 319933,
       "tile_m": 140.0,
       "cols": 16,
-      "keyed_by": "world tile (140 m) / 16x16 column grid, precomputed from seattle_trees.bin"
+      "channels": [
+        "sky_ao",
+        "glow"
+      ],
+      "neutral_shade": 255,
+      "keyed_by": "world tile (140 m) / 16x16 column grid, precomputed from seattle_trees.bin; v2 adds per-tile sky_ao + glow"
     }
   }
 }

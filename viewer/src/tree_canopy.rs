@@ -6,8 +6,9 @@
 //!
 //! - `scripts/tree_canopy_build.py` precomputes `seattle_canopy.bin`: 140 m
 //!   tiles, 16 x 16 columns (8.75 m cells), tallest-tree height + species per
-//!   occupied cell. The runtime decodes that file ONCE at startup and never
-//!   re-reads the tree dataset or re-aggregates per frame.
+//!   occupied cell, plus the CANO v2 per-tile `sky_ao` and `glow` bytes. The
+//!   runtime decodes that file ONCE at startup and never re-reads the tree
+//!   dataset or re-aggregates per frame.
 //! - A camera sliding window owns the annulus `[RING_MIN_M, RING_MAX_M]`.
 //!   Columns are one instanced cuboid (one shared mesh, one material per
 //!   species): static, no cards, no wind, no shadow casting, no emissive.
@@ -44,6 +45,10 @@ pub const CELL_M: f32 = TILE_M / TILE_COLS as f32;
 const TILE_CM: i64 = 14_000;
 const HEADER_BYTES: usize = 24;
 const COLUMN_STRIDE: usize = 5;
+const TILE_BYTES_V1: usize = 16;
+const TILE_BYTES_V2: usize = 18;
+/// v1-equivalent shading for a tile without baked channels.
+pub const NEUTRAL_SHADE: (u8, u8) = (255, 255);
 const CANOPY_PATH: &str = "assets/datasets/seattle_canopy.bin";
 const DESPAWN_PER_FRAME: usize = 512;
 /// Admission burst while the cap has headroom. C1 shipped one tile per frame;
@@ -83,7 +88,7 @@ pub struct TileKey {
     pub z: i32,
 }
 
-/// One precomputed column record from CANO v1.
+/// One precomputed column record from CANO v1/v2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanopyRecord {
     pub col_x: u8,
@@ -96,7 +101,10 @@ pub struct CanopyRecord {
 #[derive(Resource)]
 pub struct CanopyDataset {
     tiles: HashMap<TileKey, Vec<CanopyRecord>>,
+    /// Per-tile `(sky_ao, glow)` from CANO v2; `(255, 255)` for v1.
+    shading: HashMap<TileKey, (u8, u8)>,
     columns: usize,
+    version: u16,
 }
 
 impl CanopyDataset {
@@ -126,8 +134,17 @@ impl CanopyDataset {
         let tile_count = read_u32(10) as usize;
         let column_count = read_u32(14) as usize;
         let header_bytes = read_u32(18) as usize;
-        if version != 1
-            || tile_cm as i64 != TILE_CM
+        let tile_bytes = match version {
+            1 => TILE_BYTES_V1,
+            2 => TILE_BYTES_V2,
+            _ => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "unsupported canopy version",
+                ));
+            }
+        };
+        if tile_cm as i64 != TILE_CM
             || cols as usize != TILE_COLS
             || stride as usize != COLUMN_STRIDE
             || header_bytes != HEADER_BYTES
@@ -137,22 +154,28 @@ impl CanopyDataset {
                 "unsupported canopy layout",
             ));
         }
-        let expect = HEADER_BYTES + tile_count * 16 + column_count * COLUMN_STRIDE;
+        let expect = HEADER_BYTES + tile_count * tile_bytes + column_count * COLUMN_STRIDE;
         if bytes.len() != expect {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "canopy payload size mismatch",
             ));
         }
-        let columns_base = HEADER_BYTES + tile_count * 16;
+        let columns_base = HEADER_BYTES + tile_count * tile_bytes;
         let mut tiles = HashMap::with_capacity(tile_count);
+        let mut shading = HashMap::with_capacity(tile_count);
         let mut summed = 0usize;
         for index in 0..tile_count {
-            let at = HEADER_BYTES + index * 16;
+            let at = HEADER_BYTES + index * tile_bytes;
             let x = i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
             let z = i32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
             let first = read_u32(at + 8) as usize;
             let count = read_u32(at + 12) as usize;
+            let shade = if version == 2 {
+                (bytes[at + 16], bytes[at + 17])
+            } else {
+                NEUTRAL_SHADE
+            };
             let base = columns_base + first * COLUMN_STRIDE;
             let end = base + count * COLUMN_STRIDE;
             if end > bytes.len() {
@@ -186,12 +209,14 @@ impl CanopyDataset {
                 });
             }
             summed += records.len();
-            if tiles.insert(TileKey { x, z }, records).is_some() {
+            let key = TileKey { x, z };
+            if tiles.insert(key, records).is_some() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "duplicate canopy tile",
                 ));
             }
+            shading.insert(key, shade);
         }
         if summed != column_count {
             return Err(std::io::Error::new(
@@ -201,12 +226,24 @@ impl CanopyDataset {
         }
         Ok(Self {
             tiles,
+            shading,
             columns: summed,
+            version,
         })
     }
 
     pub fn tile(&self, key: TileKey) -> Option<&[CanopyRecord]> {
         self.tiles.get(&key).map(Vec::as_slice)
+    }
+
+    /// Baked `(sky_ao, glow)` for a tile. v1 data always returns the neutral
+    /// pair, so callers never need to branch on the file version.
+    pub fn shade(&self, key: TileKey) -> Option<(u8, u8)> {
+        self.shading.get(&key).copied()
+    }
+
+    pub fn version(&self) -> u16 {
+        self.version
     }
 
     pub fn tiles(&self) -> impl Iterator<Item = (TileKey, &[CanopyRecord])> {
@@ -366,9 +403,10 @@ fn canopy_setup(
         ..default()
     });
     info!(
-        "TREES PROXY: canopy {} tiles / {} columns cached",
+        "TREES PROXY: canopy {} tiles / {} columns cached (CANO v{})",
         dataset.tile_count(),
-        dataset.columns()
+        dataset.columns(),
+        dataset.version()
     );
     commands.insert_resource(dataset);
 }
