@@ -4,10 +4,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use bevy::prelude::*;
+
 use seattle_viewer::citypack::CityPack;
 use seattle_viewer::tree_canopy::{
-    COLUMN_CAP, CanopyDataset, RING_MAX_M, RING_MIN_M, RING_PAD_M, TileKey, cap_plan, ring_tiles,
-    tile_distance,
+    COLUMN_CAP, CanopyDataset, CanopyLightBake, MAX_BAKE_MATERIALS, NEUTRAL_SHADE, RING_MAX_M,
+    RING_MIN_M, RING_PAD_M, TileKey, baked_color, bucket_fraction, cap_plan, quantize_shade,
+    ring_tiles, species_color, tile_distance,
 };
 use seattle_viewer::trees::{
     TREES_PATH, TreeDataset, canopy_species, lod_for, lod_for_footprint, projected_px,
@@ -231,4 +234,370 @@ fn footprint_lod_moves_with_fov() {
     assert!((px - 38.56).abs() < 0.1, "projected px was {px}");
     assert_eq!(lod_for(0.0), 0);
     assert_eq!(lod_for(1_000.0), 2);
+}
+
+// ---- CANO v2 bake parity, format and quantisation gates --------------------
+
+type Cells = HashMap<(u8, u8), (u16, u8)>;
+
+fn aggregate_all(pack: &CityPack, trees: &TreeDataset) -> HashMap<TileKey, Cells> {
+    let mut all: HashMap<TileKey, Cells> = HashMap::new();
+    for (node_index, node) in pack.nodes.iter().enumerate() {
+        for record in trees.read_chunk(node_index, node.center) {
+            let (tile_x, tile_z, col_x, col_z) = cell_of(node.center, record.qx, record.qz);
+            let height_cm = (record.height * 100.0).round() as u16;
+            let species = canopy_species(record.x, record.z, record.species);
+            let cells = all
+                .entry(TileKey {
+                    x: tile_x as i32,
+                    z: tile_z as i32,
+                })
+                .or_default();
+            match cells.get(&(col_x, col_z)) {
+                Some((tallest, _)) if *tallest >= height_cm => {}
+                _ => {
+                    cells.insert((col_x, col_z), (height_cm, species));
+                }
+            }
+        }
+    }
+    all
+}
+
+/// f64 twin of the Python `tile_stats`: same (col_z, col_x) sum order.
+fn tile_stats(cells: Option<&Cells>) -> (f64, f64) {
+    let Some(cells) = cells else {
+        return (0.0, 0.0);
+    };
+    if cells.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut ordered: Vec<((u8, u8), (u16, u8))> =
+        cells.iter().map(|(cell, value)| (*cell, *value)).collect();
+    ordered.sort_by_key(|((col_x, col_z), _)| (*col_z, *col_x));
+    let count = ordered.len();
+    let heights: f64 = ordered
+        .iter()
+        .map(|(_, (height_cm, _))| *height_cm as f64)
+        .sum();
+    (count as f64 / 256.0, heights / count as f64 / 100.0)
+}
+
+fn ao_byte(all: &HashMap<TileKey, Cells>, key: TileKey) -> u8 {
+    let mut occlusion = 0.0_f64;
+    for dx in -2i32..=2 {
+        for dz in -2i32..=2 {
+            let (density, mean_height_m) = tile_stats(all.get(&TileKey {
+                x: key.x + dx,
+                z: key.z + dz,
+            }));
+            let mass = density * (mean_height_m / 30.0);
+            let weight = 1.0 / (1.0 + (dx * dx + dz * dz) as f64 / 4.0);
+            occlusion += weight * mass;
+        }
+    }
+    let openness = (1.0 - occlusion / 2.2).clamp(0.0, 1.0);
+    (255.0 * openness).round() as u8
+}
+
+fn glow_byte(pack: &CityPack, all: &HashMap<TileKey, Cells>, key: TileKey) -> u8 {
+    let centre_x = key.x as f64 * 140.0 + 70.0;
+    let centre_z = key.z as f64 * 140.0 + 70.0;
+    let mut raw = 0.0_f64;
+    for node in pack.nodes.iter().filter(|node| node.level == 2) {
+        let x0 = node.bounds[0] as f64;
+        let z0 = node.bounds[1] as f64;
+        let x1 = node.bounds[2] as f64;
+        let z1 = node.bounds[3] as f64;
+        let area = ((x1 - x0) * (z1 - z0)).max(1.0);
+        let density = node.buildings as f64 / area;
+        let height_mass = (node.mean_height_m as f64 / 32.0).clamp(0.0, 2.6);
+        let dx = (x0 - centre_x).max(0.0).max(centre_x - x1);
+        let dz = (z0 - centre_z).max(0.0).max(centre_z - z1);
+        let kernel = 1.0 / (1.0 + (dx * dx + dz * dz) / (1_600.0 * 1_600.0));
+        raw += density * 1.0e6 * height_mass * kernel;
+    }
+    let (density, mean_height_m) = tile_stats(all.get(&key));
+    let block = (density * (mean_height_m / 15.0)).min(1.0);
+    let transmission = (1.0 - 0.9 * block).max(0.0);
+    let normalised = (raw / 60_000.0).clamp(0.0, 1.0);
+    (255.0 * normalised.sqrt() * transmission).round() as u8
+}
+
+fn sample_keys(canopy: &CanopyDataset) -> Vec<TileKey> {
+    let mut keys: Vec<TileKey> = canopy.tiles().map(|(key, _)| key).collect();
+    keys.sort();
+    let densest = canopy
+        .tiles()
+        .max_by_key(|(_key, records)| records.len())
+        .map(|(key, _)| key)
+        .expect("canopy tiles");
+    let mut min_ao = (u8::MAX, keys[0]);
+    let mut max_ao = (u8::MIN, keys[0]);
+    let mut min_glow = (u8::MAX, keys[0]);
+    let mut max_glow = (u8::MIN, keys[0]);
+    for (key, _) in canopy.tiles() {
+        let (ao, glow) = canopy.shade(key).expect("v2 shading");
+        if ao < min_ao.0 {
+            min_ao = (ao, key);
+        }
+        if ao > max_ao.0 {
+            max_ao = (ao, key);
+        }
+        if glow < min_glow.0 {
+            min_glow = (glow, key);
+        }
+        if glow > max_glow.0 {
+            max_glow = (glow, key);
+        }
+    }
+    let mut sample = vec![
+        densest,
+        min_ao.1,
+        max_ao.1,
+        min_glow.1,
+        max_glow.1,
+        keys[0],
+        keys[keys.len() / 7],
+        keys[keys.len() / 3],
+        keys[keys.len() / 2],
+        keys[keys.len() * 2 / 3],
+        keys[keys.len() - 1],
+    ];
+    sample.sort();
+    sample.dedup();
+    sample
+}
+
+/// Independent f64 recomputation from the tree bin + CityPack must match the
+/// baked bytes exactly. Quantisation happens at cache-key time only and is not
+/// part of this comparison.
+#[test]
+fn sky_ao_glow_parity() {
+    let canopy = canopy();
+    let trees = trees();
+    let pack = pack();
+    let all = aggregate_all(&pack, &trees);
+    let sample = sample_keys(&canopy);
+    assert!(sample.len() >= 8, "sample too small: {}", sample.len());
+    for key in sample {
+        let baked = canopy.shade(key).expect("v2 shade");
+        let ao = ao_byte(&all, key);
+        let glow = glow_byte(&pack, &all, key);
+        assert_eq!(
+            (ao, glow),
+            baked,
+            "tile {key:?}: recomputed ({ao},{glow}) != baked {baked:?}"
+        );
+    }
+}
+
+#[test]
+fn cano_v1_fallback() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"CANO");
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&14_000u16.to_le_bytes());
+    bytes.push(16);
+    bytes.push(5);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&24u32.to_le_bytes());
+    bytes.extend_from_slice(&0u16.to_le_bytes());
+    bytes.extend_from_slice(&0i32.to_le_bytes());
+    bytes.extend_from_slice(&0i32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.push(1);
+    bytes.push(2);
+    bytes.extend_from_slice(&1234u16.to_le_bytes());
+    bytes.push(0);
+    assert_eq!(bytes.len(), 24 + 16 + 5, "v1 fixture layout");
+    let dataset = CanopyDataset::from_bytes(bytes).expect("v1 file must decode");
+    assert_eq!(dataset.version(), 1);
+    assert_eq!(dataset.shade(TileKey { x: 0, z: 0 }), Some(NEUTRAL_SHADE));
+    let records = dataset.tile(TileKey { x: 0, z: 0 }).expect("v1 tile");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].height_cm, 1234);
+    assert_eq!(records[0].species, 0);
+
+    // A truncated v2 payload is a clean error, never a panic.
+    let mut truncated = std::fs::read(asset(CANOPY_PATH)).expect("canopy bytes");
+    truncated.truncate(truncated.len() - 10);
+    assert!(CanopyDataset::from_bytes(truncated).is_err());
+}
+
+#[test]
+fn format_contract() {
+    let data = std::fs::read(asset(CANOPY_PATH)).expect("canopy bytes");
+    assert_eq!(&data[0..4], b"CANO");
+    let version = u16::from_le_bytes([data[4], data[5]]);
+    let tile_cm = u16::from_le_bytes([data[6], data[7]]);
+    let cols = data[8];
+    let stride = data[9];
+    let tile_count = u32::from_le_bytes(data[10..14].try_into().unwrap()) as usize;
+    let column_count = u32::from_le_bytes(data[14..18].try_into().unwrap()) as usize;
+    let header_bytes = u32::from_le_bytes(data[18..22].try_into().unwrap()) as usize;
+    assert_eq!(version, 2);
+    assert_eq!(tile_cm, 14_000);
+    assert_eq!(cols, 16);
+    assert_eq!(stride, 5);
+    assert_eq!(header_bytes, 24);
+    assert_eq!(
+        data.len(),
+        header_bytes + tile_count * 18 + column_count * 5,
+        "v2 byte accounting"
+    );
+
+    let mut expected_first = 0usize;
+    let mut previous_tile: Option<(i32, i32)> = None;
+    for index in 0..tile_count {
+        let at = header_bytes + index * 18;
+        let tile_x = i32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        let tile_z = i32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap());
+        if let Some(previous) = previous_tile {
+            assert!(
+                (tile_x, tile_z) > previous,
+                "tile directory not sorted at {tile_x},{tile_z}"
+            );
+        }
+        previous_tile = Some((tile_x, tile_z));
+        let first = u32::from_le_bytes(data[at + 8..at + 12].try_into().unwrap()) as usize;
+        let count = u32::from_le_bytes(data[at + 12..at + 16].try_into().unwrap()) as usize;
+        assert_eq!(first, expected_first, "tile column offset");
+        expected_first += count;
+        let _ = (data[at + 16], data[at + 17]); // sky_ao, glow are bytes by construction
+
+        let mut previous_col: Option<(u8, u8)> = None;
+        for column in 0..count {
+            let base = header_bytes + tile_count * 18 + (first + column) * 5;
+            let col_x = data[base];
+            let col_z = data[base + 1];
+            let height_cm = u16::from_le_bytes([data[base + 2], data[base + 3]]);
+            let species = data[base + 4];
+            assert!((col_x as usize) < 16 && (col_z as usize) < 16);
+            assert!(height_cm > 0);
+            assert!((species as usize) < 6);
+            if let Some(previous) = previous_col {
+                assert!(
+                    (col_z, col_x) > previous,
+                    "column directory not sorted at {col_z},{col_x}"
+                );
+            }
+            previous_col = Some((col_z, col_x));
+        }
+    }
+    assert_eq!(expected_first, column_count, "column accounting");
+}
+
+#[test]
+fn neutral_matches_off() {
+    let mut assets = Assets::<StandardMaterial>::default();
+    let base: [Handle<StandardMaterial>; 6] = std::array::from_fn(|species| {
+        assets.add(StandardMaterial {
+            base_color: species_color(species),
+            ..default()
+        })
+    });
+    for daylight in [0.0_f32, 0.5, 1.0] {
+        let neutral = baked_color(0, NEUTRAL_SHADE, daylight).to_linear();
+        let base_color = assets
+            .get(&base[0])
+            .expect("base material")
+            .base_color
+            .to_linear();
+        assert!((neutral.red - base_color.red).abs() < 1.0e-6);
+        assert!((neutral.green - base_color.green).abs() < 1.0e-6);
+        assert!((neutral.blue - base_color.blue).abs() < 1.0e-6);
+
+        let mut off = CanopyLightBake::new(false);
+        let handle = off.material_for(0, (0, 0), &base, &mut assets, daylight);
+        assert_eq!(handle, base[0], "bake off must be the neutral handle");
+        assert_eq!(off.generated(), 0);
+
+        let mut on = CanopyLightBake::new(true);
+        let handle = on.material_for(0, NEUTRAL_SHADE, &base, &mut assets, daylight);
+        assert_eq!(handle, base[0], "neutral bytes must be the neutral handle");
+        assert_eq!(on.generated(), 0);
+    }
+}
+
+#[test]
+fn quantization_buckets_and_cache() {
+    assert_eq!(quantize_shade((0, 0)), (0, 0));
+    assert_eq!(quantize_shade((31, 31)), (0, 0));
+    assert_eq!(quantize_shade((32, 32)), (1, 1));
+    assert_eq!(quantize_shade((63, 63)), (1, 1));
+    assert_eq!(quantize_shade((64, 64)), (2, 2));
+    assert_eq!(quantize_shade((224, 224)), (7, 7));
+    assert_eq!(quantize_shade((255, 255)), (7, 7));
+    for level in 0..7 {
+        let step = bucket_fraction(level + 1) - bucket_fraction(level);
+        assert!((step - 1.0 / 7.0).abs() < 1.0e-6, "bucket step {level}");
+    }
+
+    // Adjacent buckets differ by exactly one step, day and night.
+    let day0 = baked_color(0, (0, 255), 1.0).to_linear();
+    let day1 = baked_color(0, (32, 255), 1.0).to_linear();
+    let day7 = baked_color(0, (224, 255), 1.0).to_linear();
+    let day_step = (day7.red - day0.red) / 7.0;
+    assert!((day1.red - day0.red - day_step).abs() < 1.0e-5);
+    assert!(day_step > 0.0);
+
+    let night0 = baked_color(0, (255, 0), 0.0).to_linear();
+    let night1 = baked_color(0, (255, 32), 0.0).to_linear();
+    let night7 = baked_color(0, (255, 224), 0.0).to_linear();
+    let night_step = (night7.red - night0.red) / 7.0;
+    assert!((night1.red - night0.red - night_step).abs() < 1.0e-5);
+    assert!(night_step > 0.0);
+
+    let mut assets = Assets::<StandardMaterial>::default();
+    let base: [Handle<StandardMaterial>; 6] = std::array::from_fn(|species| {
+        assets.add(StandardMaterial {
+            base_color: species_color(species),
+            ..default()
+        })
+    });
+    let mut bake = CanopyLightBake::new(true);
+    let first = bake.material_for(0, (0, 0), &base, &mut assets, 1.0);
+    let same = bake.material_for(0, (31, 31), &base, &mut assets, 1.0);
+    assert_eq!(first, same, "same bucket must share a handle");
+    assert_eq!(bake.generated(), 1);
+    let next = bake.material_for(0, (32, 32), &base, &mut assets, 1.0);
+    assert_ne!(first, next, "adjacent bucket must use another handle");
+    assert_eq!(bake.generated(), 2);
+    let neutral = bake.material_for(0, NEUTRAL_SHADE, &base, &mut assets, 1.0);
+    assert_eq!(neutral, base[0]);
+    assert_eq!(bake.generated(), 2);
+}
+
+#[test]
+fn quantization_cache_caps_at_384() {
+    let mut assets = Assets::<StandardMaterial>::default();
+    let base: [Handle<StandardMaterial>; 6] = std::array::from_fn(|species| {
+        assets.add(StandardMaterial {
+            base_color: species_color(species),
+            ..default()
+        })
+    });
+    let mut bake = CanopyLightBake::new(true);
+    for species in 0u8..6 {
+        for qa in 0u8..8 {
+            for qg in 0u8..8 {
+                let shade = (qa << 5, qg << 5);
+                bake.material_for(species, shade, &base, &mut assets, 0.5);
+            }
+        }
+    }
+    assert_eq!(bake.generated(), MAX_BAKE_MATERIALS);
+    assert_eq!(bake.live_materials(), MAX_BAKE_MATERIALS);
+    // Re-requesting the same buckets must not create handles.
+    for species in 0u8..6 {
+        for qa in 0u8..8 {
+            for qg in 0u8..8 {
+                bake.material_for(species, (qa << 5, qg << 5), &base, &mut assets, 0.5);
+            }
+        }
+    }
+    assert_eq!(bake.generated(), MAX_BAKE_MATERIALS);
 }
