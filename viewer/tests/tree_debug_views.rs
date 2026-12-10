@@ -32,7 +32,7 @@ fn test_app() -> App {
 }
 
 struct Scene {
-    base: Handle<StandardMaterial>,
+    base: Handle<CloudShadowMaterial>,
     base_canopy: Handle<CloudShadowMaterial>,
     near: Entity,
     far: Entity,
@@ -43,15 +43,12 @@ struct Scene {
 fn scene(app: &mut App) -> Scene {
     let base = app
         .world_mut()
-        .resource_mut::<Assets<StandardMaterial>>()
-        .add(StandardMaterial::default());
-    let base_canopy = app
-        .world_mut()
         .resource_mut::<Assets<CloudShadowMaterial>>()
         .add(CloudShadowMaterial {
             base: StandardMaterial::default(),
             extension: CloudShadowExtension::default(),
         });
+    let base_canopy = base.clone();
     app.world_mut()
         .spawn((FlyCamera::default(), Transform::from_xyz(0.0, 100.0, 0.0)));
     let tree = |app: &mut App, distance: f32, lod: u8| {
@@ -93,10 +90,10 @@ fn scene(app: &mut App) -> Scene {
     }
 }
 
-fn material(app: &App, entity: Entity) -> Handle<StandardMaterial> {
+fn material(app: &App, entity: Entity) -> Handle<CloudShadowMaterial> {
     app.world()
         .entity(entity)
-        .get::<MeshMaterial3d<StandardMaterial>>()
+        .get::<MeshMaterial3d<CloudShadowMaterial>>()
         .expect("material")
         .0
         .clone()

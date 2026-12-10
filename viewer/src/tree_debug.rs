@@ -93,60 +93,36 @@ pub struct DebugViewLabel;
 pub struct DebugMaterials {
     pub pressure: Handle<CloudShadowMaterial>,
     pub next: Handle<CloudShadowMaterial>,
-    pub stream_in: Handle<StandardMaterial>,
-    pub stream_far: Handle<StandardMaterial>,
-    pub stream_out: Handle<StandardMaterial>,
-    pub lod_near: Handle<StandardMaterial>,
-    pub lod_mid: Handle<StandardMaterial>,
-    pub lod_far: Handle<StandardMaterial>,
+    pub stream_in: Handle<CloudShadowMaterial>,
+    pub stream_far: Handle<CloudShadowMaterial>,
+    pub stream_out: Handle<CloudShadowMaterial>,
+    pub lod_near: Handle<CloudShadowMaterial>,
+    pub lod_mid: Handle<CloudShadowMaterial>,
+    pub lod_far: Handle<CloudShadowMaterial>,
 }
 
 impl FromWorld for DebugMaterials {
     fn from_world(world: &mut World) -> Self {
-        let (stream_in, stream_far, stream_out, lod_near, lod_mid, lod_far) = {
-            let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
-            let mut make = |color: Color| {
-                materials.add(StandardMaterial {
+        let mut materials = world.resource_mut::<Assets<CloudShadowMaterial>>();
+        let mut make = |color: Color| {
+            materials.add(CloudShadowMaterial {
+                base: StandardMaterial {
                     base_color: color,
                     unlit: true,
                     ..default()
-                })
-            };
-            (
-                make(Color::srgb(0.08, 0.92, 0.24)),
-                make(Color::srgb(0.95, 0.86, 0.10)),
-                make(Color::srgb(0.62, 0.22, 1.0)),
-                make(Color::srgb(1.0, 0.10, 0.08)),
-                make(Color::srgb(1.0, 0.88, 0.08)),
-                make(Color::srgb(0.12, 0.36, 1.0)),
-            )
-        };
-        let (pressure, next) = {
-            let mut materials = world.resource_mut::<Assets<CloudShadowMaterial>>();
-            let mut make = |color: Color| {
-                materials.add(CloudShadowMaterial {
-                    base: StandardMaterial {
-                        base_color: color,
-                        unlit: true,
-                        ..default()
-                    },
-                    extension: CloudShadowExtension::default(),
-                })
-            };
-            (
-                make(Color::srgb(1.0, 0.48, 0.03)),
-                make(Color::srgb(0.0, 0.86, 1.0)),
-            )
+                },
+                extension: CloudShadowExtension::default(),
+            })
         };
         Self {
-            pressure,
-            next,
-            stream_in,
-            stream_far,
-            stream_out,
-            lod_near,
-            lod_mid,
-            lod_far,
+            pressure: make(Color::srgb(1.0, 0.48, 0.03)),
+            next: make(Color::srgb(0.0, 0.86, 1.0)),
+            stream_in: make(Color::srgb(0.08, 0.92, 0.24)),
+            stream_far: make(Color::srgb(0.95, 0.86, 0.10)),
+            stream_out: make(Color::srgb(0.62, 0.22, 1.0)),
+            lod_near: make(Color::srgb(1.0, 0.10, 0.08)),
+            lod_mid: make(Color::srgb(1.0, 0.88, 0.08)),
+            lod_far: make(Color::srgb(0.12, 0.36, 1.0)),
         }
     }
 }
@@ -236,7 +212,7 @@ pub fn apply_debug_view(world: &mut World) {
             &TreeVisual,
             &Transform,
             Option<&mut Mesh3d>,
-            &mut MeshMaterial3d<StandardMaterial>,
+            &mut MeshMaterial3d<CloudShadowMaterial>,
         )>();
         for (visual, transform, mesh, mut material) in trees.iter_mut(world) {
             let target = match mode {

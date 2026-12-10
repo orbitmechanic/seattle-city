@@ -17,6 +17,7 @@ use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 
 use crate::camera::FlyCamera;
 use crate::citypack::{STREAM_WORLD_OFFSET, wanted_neighborhoods};
+use crate::cloud_shadow::{CloudCoverage, CloudShadowMaterial, shadow_material};
 use crate::geology::{Geology, s2_enabled};
 
 pub const TREES_PATH: &str = "assets/datasets/seattle_trees.bin";
@@ -207,7 +208,7 @@ pub struct TreeAssets {
     /// The same ladders with the vertex colour attribute forced to white, so a
     /// flat debug material is not multiplied by the green foliage colour.
     debug_meshes: Vec<Vec<Vec<Handle<Mesh>>>>,
-    pub material: Handle<StandardMaterial>,
+    pub material: Handle<CloudShadowMaterial>,
 }
 
 impl TreeAssets {
@@ -240,7 +241,7 @@ pub struct TreeVisual {
     pub node: usize,
     /// The normal material for this tree, restored exactly when a debug view
     /// exits.
-    pub base_material: Handle<StandardMaterial>,
+    pub base_material: Handle<CloudShadowMaterial>,
 }
 
 #[derive(Resource, Default)]
@@ -285,7 +286,8 @@ fn asset(relative: &str) -> std::path::PathBuf {
 fn setup_trees(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cloud_materials: ResMut<Assets<CloudShadowMaterial>>,
+    coverage: Option<Res<CloudCoverage>>,
 ) {
     if !s2_enabled() {
         return;
@@ -297,13 +299,16 @@ fn setup_trees(
             return;
         }
     };
-    let material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.95,
-        metallic: 0.0,
-        cull_mode: None,
-        ..default()
-    });
+    let material = cloud_materials.add(shadow_material(
+        StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.95,
+            metallic: 0.0,
+            cull_mode: None,
+            ..default()
+        },
+        coverage.as_deref(),
+    ));
     let mut all = Vec::new();
     let mut debug_all = Vec::new();
     for species in 0..SPECIES.len() {
