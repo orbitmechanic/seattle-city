@@ -125,11 +125,13 @@ fn toggle_instruments(keys: Res<ButtonInput<KeyCode>>, mut instruments: ResMut<I
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_instruments(
     instruments: Res<Instruments>,
     tuning: Res<crate::city_tuning::CityTuning>,
     trees: Option<Res<crate::trees::Trees>>,
     canopy: Option<Res<crate::tree_canopy::TreeCanopy>>,
+    canopy_assets: Option<Res<crate::tree_canopy::TreeCanopyAssets>>,
     debug: Option<Res<crate::tree_debug::DebugView>>,
     camera: Single<&FlyCamera, With<FlyCamera>>,
     mut text: Query<(&mut Text, &mut Visibility), With<InstrumentText>>,
@@ -181,8 +183,18 @@ fn draw_instruments(
             .as_ref()
             .map(|debug| debug.mode.label())
             .unwrap_or("OFF");
+        let bake = canopy_assets
+            .as_ref()
+            .map(|assets| {
+                format!(
+                    "{} mats {}",
+                    if assets.bake.enabled() { "on" } else { "off" },
+                    assets.bake.live_materials()
+                )
+            })
+            .unwrap_or_else(|| "off".to_string());
         body.0.push_str(&format!(
-            "\nTREES active {active}  canopy {columns} cols / {tiles} tiles  debug {view}"
+            "\nTREES active {active}  canopy {columns} cols / {tiles} tiles  bake {bake}  debug {view}"
         ));
     }
 }

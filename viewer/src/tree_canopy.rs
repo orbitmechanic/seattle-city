@@ -19,7 +19,7 @@
 //! - `TREES_PROXY_OFF=1`, `TREES_OFF=1` and `Trees.disabled` all disable the
 //!   proxies; the stationing-panel checkbox toggles the same state live.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use bevy::light::NotShadowCaster;
@@ -28,6 +28,7 @@ use bevy::time::Real;
 
 use crate::camera::FlyCamera;
 use crate::citypack::STREAM_WORLD_OFFSET;
+use crate::environment::Environment;
 use crate::geology::{Geology, s2_enabled};
 use crate::trees::Trees;
 
@@ -70,6 +71,19 @@ const TELEMETRY_SECS: f32 = 5.0;
 pub(crate) const COLUMN_WIDTH: f32 = CELL_M * 0.62;
 pub(crate) const COLUMN_SINK_M: f32 = 0.2;
 const SPECIES_COUNT: usize = 6;
+/// `TREES_LIGHT_BAKE_OFF=1` forces the neutral species handles, which is the
+/// v1-equivalent shading and the rollback/A-B switch.
+pub const LIGHT_BAKE_ENV: &str = "TREES_LIGHT_BAKE_OFF";
+/// Day AO maps to `DAY_FLOOR + (1 - DAY_FLOOR) * sky_ao`.
+const DAY_FLOOR: f32 = 0.35;
+/// Night glow maps to `NIGHT_FLOOR + (1 - NIGHT_FLOOR) * glow`.
+const NIGHT_FLOOR: f32 = 0.20;
+/// Recolour cached materials only after the daylight value moves this much.
+const BAKE_REFRESH_DELTA: f32 = 0.01;
+/// Hard guard on per-(tile,species) material handles. The resident ring is
+/// capped by `COLUMN_CAP` and averages ~19 columns per tile, so this is above
+/// the realistic resident set; crossing it logs and falls back to neutral.
+pub const MAX_BAKE_MATERIALS: usize = 8_192;
 
 /// Near-field palette, in linear RGB (the same values the tree meshes bake into
 /// vertex colours). The far columns therefore read as the same forest.
@@ -246,6 +260,22 @@ impl CanopyDataset {
         self.version
     }
 
+    /// `(min, max)` of each shading channel; `None` for a v1 file.
+    pub fn shading_range(&self) -> Option<((u8, u8), (u8, u8))> {
+        if self.version < 2 {
+            return None;
+        }
+        let mut sky = (u8::MAX, u8::MIN);
+        let mut glow = (u8::MAX, u8::MIN);
+        for (sky_ao, glow_byte) in self.shading.values() {
+            sky.0 = sky.0.min(*sky_ao);
+            sky.1 = sky.1.max(*sky_ao);
+            glow.0 = glow.0.min(*glow_byte);
+            glow.1 = glow.1.max(*glow_byte);
+        }
+        Some((sky, glow))
+    }
+
     pub fn tiles(&self) -> impl Iterator<Item = (TileKey, &[CanopyRecord])> {
         self.tiles
             .iter()
@@ -275,10 +305,183 @@ struct TileState {
     columns: usize,
 }
 
+struct BakeEntry {
+    handle: Handle<StandardMaterial>,
+    species: u8,
+    shade: (u8, u8),
+    last_used: u64,
+}
+
+/// Per-(tile, species) material cache for the CANO v2 shading bytes.
+///
+/// The cache is pruned to the resident ring every frame, so its size is bounded
+/// by resident tiles x species actually present, not by the whole 17 292-tile
+/// dataset. `last_used` is an LRU clock; if the hard guard is crossed the
+/// material falls back to the neutral species handle rather than leaking
+/// handles.
+#[derive(Resource)]
+pub struct CanopyLightBake {
+    enabled: bool,
+    generated: usize,
+    evicted: usize,
+    entries: HashMap<(TileKey, u8), BakeEntry>,
+    clock: u64,
+    last_daylight: f32,
+    budget_warned: bool,
+}
+
+impl Default for CanopyLightBake {
+    fn default() -> Self {
+        Self::new(std::env::var_os(LIGHT_BAKE_ENV).is_none())
+    }
+}
+
+impl CanopyLightBake {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            generated: 0,
+            evicted: 0,
+            entries: HashMap::new(),
+            clock: 0,
+            last_daylight: -1.0,
+            budget_warned: false,
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn live_materials(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn generated(&self) -> usize {
+        self.generated
+    }
+
+    pub fn evicted(&self) -> usize {
+        self.evicted
+    }
+
+    /// The handle a column should use. With the bake off this is exactly the
+    /// neutral species handle, so `neutral_matches_off` is a handle swap.
+    fn material_for(
+        &mut self,
+        key: TileKey,
+        species: u8,
+        shade: (u8, u8),
+        base: &[Handle<StandardMaterial>; SPECIES_COUNT],
+        assets: &mut Assets<StandardMaterial>,
+        daylight: f32,
+    ) -> Handle<StandardMaterial> {
+        if !self.enabled || shade == NEUTRAL_SHADE {
+            return base[species as usize].clone();
+        }
+        let slot = (key, species);
+        if let Some(entry) = self.entries.get_mut(&slot) {
+            self.clock += 1;
+            entry.last_used = self.clock;
+            return entry.handle.clone();
+        }
+        if self.entries.len() >= MAX_BAKE_MATERIALS {
+            if !self.budget_warned {
+                self.budget_warned = true;
+                warn!(
+                    "TREES LIGHT BAKE: material cache hit the {} handle guard; new tiles fall back to neutral",
+                    MAX_BAKE_MATERIALS
+                );
+            }
+            return base[species as usize].clone();
+        }
+        let handle = assets.add(baked_material(species as usize, shade, daylight));
+        self.generated += 1;
+        self.clock += 1;
+        self.entries.insert(
+            slot,
+            BakeEntry {
+                handle: handle.clone(),
+                species,
+                shade,
+                last_used: self.clock,
+            },
+        );
+        handle
+    }
+
+    /// Drop entries for tiles that left the ring. This is the resident-set
+    /// bound; the LRU clock only orders the remaining entries for diagnostics.
+    fn retain_live(&mut self, live: &HashSet<TileKey>) {
+        let stale: Vec<(TileKey, u8)> = self
+            .entries
+            .keys()
+            .filter(|(key, _species)| !live.contains(key))
+            .copied()
+            .collect();
+        for slot in stale {
+            self.entries.remove(&slot);
+            self.evicted += 1;
+        }
+    }
+
+    fn refresh(&mut self, assets: &mut Assets<StandardMaterial>, daylight: f32) {
+        if !self.enabled {
+            self.last_daylight = daylight;
+            return;
+        }
+        if (daylight - self.last_daylight).abs() < BAKE_REFRESH_DELTA {
+            return;
+        }
+        self.last_daylight = daylight;
+        for entry in self.entries.values() {
+            if entry.shade == NEUTRAL_SHADE {
+                continue;
+            }
+            if let Some(mut material) = assets.get_mut(&entry.handle) {
+                apply_baked_color(&mut material, entry.species as usize, entry.shade, daylight);
+            }
+        }
+    }
+}
+
+fn baked_material(species: usize, shade: (u8, u8), daylight: f32) -> StandardMaterial {
+    let mut material = StandardMaterial {
+        perceptual_roughness: 0.98,
+        metallic: 0.0,
+        ..default()
+    };
+    apply_baked_color(&mut material, species, shade, daylight);
+    material
+}
+
+/// Day uses `sky_ao` as a self-shadow multiplier; night uses `glow` as the
+/// retention of the existing city-glow lift. Neutral `(255, 255)` is exactly
+/// the v1 species colour at every daylight value.
+fn apply_baked_color(
+    material: &mut StandardMaterial,
+    species: usize,
+    shade: (u8, u8),
+    daylight: f32,
+) {
+    let color = CANOPY_COLORS[species.min(SPECIES_COUNT - 1)];
+    if shade == NEUTRAL_SHADE {
+        material.base_color = Color::linear_rgb(color[0], color[1], color[2]);
+        return;
+    }
+    let day_factor = DAY_FLOOR + (1.0 - DAY_FLOOR) * (shade.0 as f32 / 255.0);
+    let night_factor = NIGHT_FLOOR + (1.0 - NIGHT_FLOOR) * (shade.1 as f32 / 255.0);
+    let t = daylight.clamp(0.0, 1.0);
+    let factor = night_factor + (day_factor - night_factor) * t;
+    material.base_color =
+        Color::linear_rgb(color[0] * factor, color[1] * factor, color[2] * factor);
+}
+
 #[derive(Resource)]
 pub struct TreeCanopyAssets {
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) materials: [Handle<StandardMaterial>; SPECIES_COUNT],
+    pub(crate) bake: CanopyLightBake,
 }
 
 #[derive(Resource)]
@@ -360,7 +563,7 @@ impl Plugin for TreeCanopyPlugin {
             .add_systems(Update, canopy_telemetry)
             .add_systems(
                 Update,
-                (canopy_despawn, canopy_ring)
+                (canopy_despawn, canopy_ring, canopy_light_bake_refresh)
                     .chain()
                     .after(canopy_telemetry),
             );
@@ -396,7 +599,12 @@ fn canopy_setup(
             ..default()
         })
     });
-    commands.insert_resource(TreeCanopyAssets { mesh, materials });
+    let bake = CanopyLightBake::new(std::env::var_os(LIGHT_BAKE_ENV).is_none());
+    commands.insert_resource(TreeCanopyAssets {
+        mesh,
+        materials,
+        bake,
+    });
     commands.insert_resource(TreeCanopy {
         hard_off: std::env::var_os("TREES_PROXY_OFF").is_some()
             || std::env::var_os("TREES_OFF").is_some(),
@@ -408,6 +616,22 @@ fn canopy_setup(
         dataset.columns(),
         dataset.version()
     );
+    match dataset.shading_range() {
+        Some((sky, glow)) => info!(
+            "TREES LIGHT BAKE: {} (CANO v2 sky_ao {}..{} glow {}..{}; neutral {})",
+            if std::env::var_os(LIGHT_BAKE_ENV).is_none() {
+                "on"
+            } else {
+                "off"
+            },
+            sky.0,
+            sky.1,
+            glow.0,
+            glow.1,
+            NEUTRAL_SHADE.0
+        ),
+        None => info!("TREES LIGHT BAKE: neutral (CANO v1, no shading bytes)"),
+    }
     commands.insert_resource(dataset);
 }
 
@@ -555,9 +779,11 @@ fn canopy_ring(
     mut commands: Commands,
     mut canopy: Option<ResMut<TreeCanopy>>,
     dataset: Option<Res<CanopyDataset>>,
-    assets: Option<Res<TreeCanopyAssets>>,
+    mut assets: Option<ResMut<TreeCanopyAssets>>,
+    mut material_assets: ResMut<Assets<StandardMaterial>>,
     geology: Option<Res<Geology>>,
     trees: Option<Res<Trees>>,
+    env: Res<Environment>,
     time: Res<Time<Real>>,
     camera: Single<&Transform, With<FlyCamera>>,
 ) {
@@ -567,6 +793,9 @@ fn canopy_ring(
     if canopy.failed || !s2_enabled() {
         return;
     }
+    let Some(assets) = assets.as_mut() else {
+        return;
+    };
     let env_off =
         std::env::var_os("TREES_PROXY_OFF").is_some() || std::env::var_os("TREES_OFF").is_some();
     let trees_off = trees.as_ref().map(|trees| trees.disabled).unwrap_or(false);
@@ -575,9 +804,10 @@ fn canopy_ring(
         if !canopy.tiles.is_empty() {
             evict_all(canopy);
         }
+        assets.bake.retain_live(&HashSet::new());
         return;
     }
-    let (Some(dataset), Some(assets), Some(geology)) = (dataset, assets, geology) else {
+    let (Some(dataset), Some(geology)) = (dataset, geology) else {
         return;
     };
     let center = [
@@ -652,20 +882,46 @@ fn canopy_ring(
         let Some(records) = dataset.tile(key) else {
             break;
         };
-        spawn_tile(&mut commands, &assets, &geology, canopy, key, records);
+        let shade = dataset.shade(key).unwrap_or(NEUTRAL_SHADE);
+        let TreeCanopyAssets {
+            mesh,
+            materials,
+            bake,
+        } = &mut **assets;
+        spawn_tile(
+            &mut commands,
+            mesh,
+            materials,
+            bake,
+            &mut material_assets,
+            &geology,
+            canopy,
+            key,
+            records,
+            shade,
+            env.daylight,
+        );
         if !headroom {
             break;
         }
     }
+    let live: HashSet<TileKey> = canopy.tiles.keys().copied().collect();
+    assets.bake.retain_live(&live);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_tile(
     commands: &mut Commands,
-    assets: &TreeCanopyAssets,
+    mesh: &Handle<Mesh>,
+    base_materials: &[Handle<StandardMaterial>; SPECIES_COUNT],
+    bake: &mut CanopyLightBake,
+    material_assets: &mut Assets<StandardMaterial>,
     geology: &Geology,
     canopy: &mut TreeCanopy,
     key: TileKey,
     records: &[CanopyRecord],
+    shade: (u8, u8),
+    daylight: f32,
 ) {
     let mut entities = Vec::with_capacity(records.len());
     for record in records {
@@ -673,14 +929,22 @@ fn spawn_tile(
         let world_z = key.z as f32 * TILE_M + (record.col_z as f32 + 0.5) * CELL_M;
         let ground = geology.dem.height(world_x, world_z);
         let height = (record.height_cm as f32 / 100.0).max(2.0);
-        let material = assets.materials[(record.species as usize).min(SPECIES_COUNT - 1)].clone();
+        let species = (record.species as usize).min(SPECIES_COUNT - 1);
+        let material = bake.material_for(
+            key,
+            species as u8,
+            shade,
+            base_materials,
+            material_assets,
+            daylight,
+        );
         let entity = commands
             .spawn((
                 CanopyColumn {
                     tile: key,
                     base_material: material.clone(),
                 },
-                Mesh3d(assets.mesh.clone()),
+                Mesh3d(mesh.clone()),
                 MeshMaterial3d(material),
                 Transform::from_xyz(
                     world_x + STREAM_WORLD_OFFSET,
@@ -705,9 +969,21 @@ fn spawn_tile(
     );
 }
 
+fn canopy_light_bake_refresh(
+    mut assets: Option<ResMut<TreeCanopyAssets>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    env: Res<Environment>,
+) {
+    let Some(assets) = assets.as_mut() else {
+        return;
+    };
+    assets.bake.refresh(&mut materials, env.daylight);
+}
+
 fn canopy_telemetry(
     time: Res<Time>,
     mut canopy: Option<ResMut<TreeCanopy>>,
+    assets: Option<Res<TreeCanopyAssets>>,
     query: Query<&CanopyColumn>,
 ) {
     let Some(canopy) = canopy.as_mut() else {
@@ -742,13 +1018,25 @@ fn canopy_telemetry(
         canopy.columns = live.saturating_sub(canopy.despawn_queue.len());
     }
     info!(
-        "TREES PROXY: tiles={} columns={} peak={} drops/min={:.1} events/min={:.1} total={} events={}",
+        "TREES PROXY: tiles={} columns={} peak={} drops/min={:.1} events/min={:.1} total={} events={} bake={} mats={} gen={}",
         canopy.tiles.len(),
         canopy.columns,
         canopy.peak_columns,
         drops_per_min,
         events_per_min,
         canopy.cap_drops,
-        canopy.cap_events
+        canopy.cap_events,
+        assets
+            .as_ref()
+            .map(|assets| if assets.bake.enabled() { "on" } else { "off" })
+            .unwrap_or("off"),
+        assets
+            .as_ref()
+            .map(|assets| assets.bake.live_materials())
+            .unwrap_or(0),
+        assets
+            .as_ref()
+            .map(|assets| assets.bake.generated())
+            .unwrap_or(0)
     );
 }
