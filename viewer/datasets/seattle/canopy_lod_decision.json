@@ -1,0 +1,42 @@
+{
+  "captures": [
+    "lodflip_distancelod.png",
+    "lodflip_footprintlod.png",
+    "lodflip_scene_distance.png",
+    "lodflip_scene_footprint.png"
+  ],
+  "finished": true,
+  "mode": "lodflip",
+  "wide100_dist": {
+    "avg_fps": 16.5,
+    "columns": 23659,
+    "p50_ms": 60.72999954223633,
+    "p99_ms": 69.93000030517578,
+    "samples": 83,
+    "tiles": 842
+  },
+  "wide100_fp": {
+    "avg_fps": 16.200000762939453,
+    "columns": 23261,
+    "p50_ms": 61.52000045776367,
+    "p99_ms": 68.20999908447266,
+    "samples": 81,
+    "tiles": 825
+  },
+  "zoom25_dist": {
+    "avg_fps": 16.200000762939453,
+    "columns": 23064,
+    "p50_ms": 61.0,
+    "p99_ms": 99.4800033569336,
+    "samples": 82,
+    "tiles": 823
+  },
+  "zoom25_fp": {
+    "avg_fps": 16.299999237060547,
+    "columns": 23734,
+    "p50_ms": 60.93000030517578,
+    "p99_ms": 73.2300033569336,
+    "samples": 82,
+    "tiles": 845
+  }
+}

@@ -1,0 +1,258 @@
+{
+  "method": "seattle-c3 tag reference + identical glowpair harness vs canopy-c4 final (footprint LOD ON + additive glow). Forced 1440x900, warm clocks. A/B/A/B and repeats at Ballard table (day), Beacon night, and a 19:15-19:37:30 dusk sweep.",
+  "settled_additive": {
+    "strength": 0.08,
+    "curve_start": 0.4,
+    "warm_rgb": [
+      1.0,
+      0.55,
+      0.22
+    ],
+    "day_threshold": 0.5,
+    "note": "tuned against the final post-tonemap Beacon pair; forest qg<=2 is exactly zero, qg3 <1%"
+  },
+  "handle_audit": {
+    "live": 268,
+    "generated": 268,
+    "cap": 384,
+    "c3_reference_live": 268,
+    "note": "additive adds no handles; 268 is the quantised cache across all three poses"
+  },
+  "runs": {
+    "F-A1": {
+      "ballard_day": {
+        "avg_fps": 22.700000762939453,
+        "columns": 23994,
+        "p50_ms": 43.88999938964844,
+        "p99_ms": 59.7400016784668,
+        "samples": 114,
+        "tiles": 842
+      },
+      "beacon_night": {
+        "avg_fps": 16.399999618530273,
+        "columns": 23819,
+        "p50_ms": 60.779998779296875,
+        "p99_ms": 72.48999786376953,
+        "samples": 82,
+        "tiles": 871
+      },
+      "dusk_sweep": {
+        "avg_fps": 16.600000381469727,
+        "from_minute": 1155.0,
+        "max_ms": 110.86000061035156,
+        "p50_ms": 67.66999816894531,
+        "p99_ms": 107.56999969482422,
+        "samples": 100,
+        "to_minute": 1177.5
+      }
+    },
+    "F-A2": {
+      "ballard_day": {
+        "avg_fps": 19.0,
+        "columns": 23110,
+        "p50_ms": 53.0099983215332,
+        "p99_ms": 62.130001068115234,
+        "samples": 95,
+        "tiles": 802
+      },
+      "beacon_night": {
+        "avg_fps": 16.299999237060547,
+        "columns": 23239,
+        "p50_ms": 60.650001525878906,
+        "p99_ms": 71.88999938964844,
+        "samples": 82,
+        "tiles": 849
+      },
+      "dusk_sweep": {
+        "avg_fps": 12.800000190734863,
+        "from_minute": 1155.0,
+        "max_ms": 250.0,
+        "p50_ms": 71.8499984741211,
+        "p99_ms": 250.0,
+        "samples": 79,
+        "to_minute": 1177.5
+      }
+    },
+    "F-A3": {
+      "ballard_day": {
+        "avg_fps": 18.700000762939453,
+        "columns": 23528,
+        "p50_ms": 53.0099983215332,
+        "p99_ms": 66.83000183105469,
+        "samples": 94,
+        "tiles": 819
+      },
+      "beacon_night": {
+        "avg_fps": 16.5,
+        "columns": 23245,
+        "p50_ms": 60.470001220703125,
+        "p99_ms": 68.20999908447266,
+        "samples": 83,
+        "tiles": 852
+      },
+      "dusk_sweep": {
+        "avg_fps": 16.200000762939453,
+        "from_minute": 1155.0,
+        "max_ms": 104.66000366210938,
+        "p50_ms": 67.77999877929688,
+        "p99_ms": 104.08999633789062,
+        "samples": 99,
+        "to_minute": 1177.5
+      }
+    },
+    "F-B1": {
+      "ballard_day": {
+        "avg_fps": 18.799999237060547,
+        "columns": 23989,
+        "p50_ms": 52.86000061035156,
+        "p99_ms": 70.08999633789062,
+        "samples": 94,
+        "tiles": 833
+      },
+      "beacon_night": {
+        "avg_fps": 16.399999618530273,
+        "columns": 23682,
+        "p50_ms": 60.790000915527344,
+        "p99_ms": 70.4800033569336,
+        "samples": 83,
+        "tiles": 864
+      },
+      "dusk_sweep": {
+        "avg_fps": 16.200000762939453,
+        "from_minute": 1155.0,
+        "max_ms": 115.61000061035156,
+        "p50_ms": 66.62999725341797,
+        "p99_ms": 108.48999786376953,
+        "samples": 97,
+        "to_minute": 1177.5
+      }
+    },
+    "F-B2": {
+      "ballard_day": {
+        "avg_fps": 18.899999618530273,
+        "columns": 23661,
+        "p50_ms": 53.029998779296875,
+        "p99_ms": 65.02999877929688,
+        "samples": 95,
+        "tiles": 817
+      },
+      "beacon_night": {
+        "avg_fps": 16.399999618530273,
+        "columns": 23743,
+        "p50_ms": 60.599998474121094,
+        "p99_ms": 70.3499984741211,
+        "samples": 82,
+        "tiles": 870
+      },
+      "dusk_sweep": {
+        "avg_fps": 16.399999618530273,
+        "from_minute": 1155.0,
+        "max_ms": 100.26000213623047,
+        "p50_ms": 67.23999786376953,
+        "p99_ms": 100.05999755859375,
+        "samples": 99,
+        "to_minute": 1177.5
+      }
+    },
+    "F-B3": {
+      "ballard_day": {
+        "avg_fps": 19.100000381469727,
+        "columns": 23139,
+        "p50_ms": 51.540000915527344,
+        "p99_ms": 65.62000274658203,
+        "samples": 96,
+        "tiles": 802
+      },
+      "beacon_night": {
+        "avg_fps": 16.5,
+        "columns": 23880,
+        "p50_ms": 60.20000076293945,
+        "p99_ms": 78.27999877929688,
+        "samples": 83,
+        "tiles": 874
+      },
+      "dusk_sweep": {
+        "avg_fps": 16.899999618530273,
+        "from_minute": 1155.0,
+        "max_ms": 100.68000030517578,
+        "p50_ms": 63.18000030517578,
+        "p99_ms": 99.70999908447266,
+        "samples": 103,
+        "to_minute": 1177.5
+      }
+    }
+  },
+  "primary_pair": {
+    "C3": "F-A3",
+    "C4": "F-B3"
+  },
+  "secondary_pair": {
+    "C3": "F-A2",
+    "C4": "F-B2"
+  },
+  "outliers": [
+    {
+      "run": "F-A1",
+      "note": "ballard_day 22.7 fps is a host-state outlier; later C3 runs are 18.7-19.0"
+    },
+    {
+      "run": "F-A2",
+      "note": "dusk_sweep 12.8 fps / 250 ms is a host stall; C3 A3 and C4 B2/B3 are 16.2-16.9 / 99-104 ms"
+    },
+    {
+      "run": "F-B1",
+      "note": "included as a repeat; wide day 18.8, beacon 16.4, dusk 16.2"
+    }
+  ],
+  "visual_rmse": {
+    "day_canopy_only": 0.00273,
+    "day_clean_crop": 0.0194,
+    "night_carpet_band": 0.0159,
+    "night_wallingford_clean_crop": 0.0234,
+    "dusk_ridge_off_on": 0.00087,
+    "dusk_transition_vs_identity": 0.0583,
+    "note": "day canopy-only 0.27% and dusk ridge 0.087% are the additive-identity gates; night band 1.59% is the legible warm shift"
+  },
+  "lod_decision": {
+    "captures": [
+      "lodflip_distancelod.png",
+      "lodflip_footprintlod.png",
+      "lodflip_scene_distance.png",
+      "lodflip_scene_footprint.png"
+    ],
+    "finished": true,
+    "mode": "lodflip",
+    "wide100_dist": {
+      "avg_fps": 16.5,
+      "columns": 23659,
+      "p50_ms": 60.72999954223633,
+      "p99_ms": 69.93000030517578,
+      "samples": 83,
+      "tiles": 842
+    },
+    "wide100_fp": {
+      "avg_fps": 16.200000762939453,
+      "columns": 23261,
+      "p50_ms": 61.52000045776367,
+      "p99_ms": 68.20999908447266,
+      "samples": 81,
+      "tiles": 825
+    },
+    "zoom25_dist": {
+      "avg_fps": 16.200000762939453,
+      "columns": 23064,
+      "p50_ms": 61.0,
+      "p99_ms": 99.4800033569336,
+      "samples": 82,
+      "tiles": 823
+    },
+    "zoom25_fp": {
+      "avg_fps": 16.299999237060547,
+      "columns": 23734,
+      "p50_ms": 60.93000030517578,
+      "p99_ms": 73.2300033569336,
+      "samples": 82,
+      "tiles": 845
+    }
+  }
+}

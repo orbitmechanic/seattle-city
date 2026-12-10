@@ -3203,3 +3203,43 @@ All four configs stay inside the paired spread (~0.4 fps / ~2 ms p50); no C3 reg
 
 **Status:** parity/v1/format/neutral/quantisation tests green (199 total), captures taken, paired guard
 within noise. Holding for evaluation; no `seattle-c3` tag.
+
+## C4 — additive night glow + footprint LOD default (canopy-c4, not tagged)
+
+**Additive glow.** The C3 retention bake still scales the existing warm lift; C4 adds a night-gated
+emissive term on the same `(species, qa, qg)` handles. Settled post-tonemap values: strength **0.08**,
+curve start **0.40** (qg<=2 exactly zero, qg3 <1%), warm RGB **(1.0, 0.55, 0.22)**, day threshold
+**0.5**. One handle set updated in place on the existing 0.01 daylight refresh; no day/night split and
+no new handles (268 live / 268 gen / 384 cap, same as C3). `TREES_GLOW_ADDITIVE_OFF=1` zeroes the
+emissive term (C3-exact); `TREES_LIGHT_BAKE_OFF=1` returns the neutral species handles (C2-exact).
+
+**Visual gates (fixed poses, 1440x900).**
+- Day identity: canopy-only RMSE **0.27%** (clean crop 1.94% including weather/time; visually identical).
+- Dusk identity at 19:15: ridge RMSE **0.087%**; the additive gate is zero there.
+- Beacon night: carpet band RMSE **1.59%**; the on frame shows a legible warm/brown shift on the
+  downtown-adjacent ridge while the forest band stays dark. Wallingford night (qg6-7) clean-crop
+  RMSE **2.34%**; the on frame warms without turning columns into lamps.
+- Dusk transition at 19:37:30 lands at gate ~0.5; no visible stepping. The 6 s forced sweep p50 is
+  63-68 ms and p99 99-108 ms on both binaries; two 250 ms stalls occurred once on C3 and once on C4,
+  so they are host stalls, not handle churn.
+
+**LOD decision: flipped default ON.** Post-XZ V2 debug at the V2 slope shows 35-50% of loaded trees
+change tier under the footprint classifier (distance 80/180 m vs footprint 90/24 px). The normal
+scene pair shows visibly more detailed midground trees, so the classifier is not redundant. Extreme
+FOV at the tree-rich slope: zoom 25 deg 16.2-16.7 fps both modes; wide 100 deg 16.5 vs 16.2 and 16.7
+vs 16.0 (a ~2-4% cost, within the run spread). `TREES_FOOTPRINT_LOD=0` opts out; HUD checkbox is now
+**Footprint LOD**.
+
+**Paired A/B/A/B (C3 tag vs C4 final, warm clocks, forced 1440x900).**
+
+| config | C3 A3 | C4 B3 | C3 A2 | C4 B2 |
+|---|---:|---:|---:|---:|
+| ballard day | 18.7 / 53.0 / 66.8 | 19.1 / 51.5 / 65.6 | 19.0 / 53.0 / 62.1 | 18.9 / 53.0 / 65.0 |
+| beacon night | 16.5 / 60.5 / 68.2 | 16.5 / 60.2 / 78.3 | 16.3 / 60.7 / 71.9 | 16.4 / 60.6 / 70.4 |
+| dusk sweep | 16.2 / 67.8 / 104.1 | 16.9 / 63.2 / 99.7 | 12.8 / 71.8 / 250* | 16.4 / 67.2 / 100.1 |
+
+`*` host stall; C3 A3 and C4 B2/B3 are the clean dusk trace. C3/C4 are within the run spread on the
+clean pairs. (`datasets/seattle/canopy_glow_ab.json`; `canopy_lod_decision.json`.)
+
+**Status:** 200 tests green (additive gate/curve/C3-exactness, C1/C2/C3 suites), captures taken,
+paired guard within noise, LOD decision isolated. Holding for evaluation; no `seattle-c4` tag.

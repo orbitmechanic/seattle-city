@@ -1,0 +1,29 @@
+{
+  "ballard_day": {
+    "avg_fps": 19.100000381469727,
+    "columns": 23139,
+    "p50_ms": 51.540000915527344,
+    "p99_ms": 65.62000274658203,
+    "samples": 96,
+    "tiles": 802
+  },
+  "beacon_night": {
+    "avg_fps": 16.5,
+    "columns": 23880,
+    "p50_ms": 60.20000076293945,
+    "p99_ms": 78.27999877929688,
+    "samples": 83,
+    "tiles": 874
+  },
+  "dusk_sweep": {
+    "avg_fps": 16.899999618530273,
+    "from_minute": 1155.0,
+    "max_ms": 100.68000030517578,
+    "p50_ms": 63.18000030517578,
+    "p99_ms": 99.70999908447266,
+    "samples": 103,
+    "to_minute": 1177.5
+  },
+  "finished": true,
+  "mode": "glowpair"
+}

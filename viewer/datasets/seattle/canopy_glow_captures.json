@@ -1,0 +1,20 @@
+{
+  "captures": [
+    "glowday_identity.png",
+    "glownight_carpet.png",
+    "glownight_wallingford.png",
+    "glowdusk_identity.png",
+    "glowdusk_transition.png"
+  ],
+  "dusk_sweep": {
+    "avg_fps": 15.699999809265137,
+    "from_minute": 1155.0,
+    "max_ms": 104.52999877929688,
+    "p50_ms": 69.45999908447266,
+    "p99_ms": 101.23999786376953,
+    "samples": 95,
+    "to_minute": 1200.0
+  },
+  "finished": true,
+  "mode": "glowcaptures"
+}

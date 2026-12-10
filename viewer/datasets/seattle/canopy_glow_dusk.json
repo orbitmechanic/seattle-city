@@ -1,0 +1,17 @@
+{
+  "captures": [
+    "glowdusk_identity.png",
+    "glowdusk_transition.png"
+  ],
+  "dusk_sweep": {
+    "avg_fps": 17.5,
+    "from_minute": 1155.0,
+    "max_ms": 97.86000061035156,
+    "p50_ms": 60.83000183105469,
+    "p99_ms": 93.80999755859375,
+    "samples": 105,
+    "to_minute": 1177.5
+  },
+  "finished": true,
+  "mode": "glowdusk"
+}
