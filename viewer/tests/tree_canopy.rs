@@ -8,9 +8,10 @@ use bevy::prelude::*;
 
 use seattle_viewer::citypack::CityPack;
 use seattle_viewer::tree_canopy::{
-    COLUMN_CAP, CanopyDataset, CanopyLightBake, MAX_BAKE_MATERIALS, NEUTRAL_SHADE, RING_MAX_M,
-    RING_MIN_M, RING_PAD_M, TileKey, baked_color, bucket_fraction, cap_plan, quantize_shade,
-    ring_tiles, species_color, tile_distance,
+    COLUMN_CAP, CanopyDataset, CanopyLightBake, GLOW_ADDITIVE_DAY_THRESHOLD,
+    GLOW_ADDITIVE_STRENGTH, MAX_BAKE_MATERIALS, NEUTRAL_SHADE, RING_MAX_M, RING_MIN_M, RING_PAD_M,
+    TileKey, additive_curve, additive_emissive, additive_night_gate, baked_color, bucket_fraction,
+    cap_plan, quantize_shade, ring_tiles, species_color, tile_distance,
 };
 use seattle_viewer::trees::{
     TREES_PATH, TreeDataset, canopy_species, lod_for, lod_for_footprint, projected_px,
@@ -510,16 +511,100 @@ fn neutral_matches_off() {
         assert!((neutral.green - base_color.green).abs() < 1.0e-6);
         assert!((neutral.blue - base_color.blue).abs() < 1.0e-6);
 
-        let mut off = CanopyLightBake::new(false);
+        let mut off = CanopyLightBake::new(false, false);
         let handle = off.material_for(0, (0, 0), &base, &mut assets, daylight);
         assert_eq!(handle, base[0], "bake off must be the neutral handle");
         assert_eq!(off.generated(), 0);
 
-        let mut on = CanopyLightBake::new(true);
+        let mut on = CanopyLightBake::new(true, false);
         let handle = on.material_for(0, NEUTRAL_SHADE, &base, &mut assets, daylight);
         assert_eq!(handle, base[0], "neutral bytes must be the neutral handle");
         assert_eq!(on.generated(), 0);
     }
+
+    // Additive-off is C3-exact for a non-neutral bucket: same base colour and
+    // a black emissive.
+    for daylight in [0.0_f32, 0.5, 1.0] {
+        let mut c3 = CanopyLightBake::new(true, false);
+        let handle = c3.material_for(0, (32, 32), &base, &mut assets, daylight);
+        let material = assets.get(&handle).expect("C3 material");
+        let want = baked_color(0, (32, 32), daylight).to_linear();
+        let got = material.base_color.to_linear();
+        assert!((want.red - got.red).abs() < 1.0e-6);
+        assert!((want.green - got.green).abs() < 1.0e-6);
+        assert!((want.blue - got.blue).abs() < 1.0e-6);
+        assert_eq!(
+            (
+                material.emissive.red,
+                material.emissive.green,
+                material.emissive.blue
+            ),
+            (0.0, 0.0, 0.0),
+            "additive off must leave emissive black"
+        );
+    }
+}
+
+#[test]
+fn additive_night_gate_curve_and_c3_exactness() {
+    assert_eq!(additive_night_gate(0.0), 1.0);
+    assert_eq!(additive_night_gate(GLOW_ADDITIVE_DAY_THRESHOLD), 0.0);
+    assert_eq!(additive_night_gate(0.6), 0.0);
+    assert_eq!(additive_night_gate(1.0), 0.0);
+    let mid = additive_night_gate(0.25);
+    assert!(mid > 0.0 && mid < 1.0, "mid-dusk gate {mid}");
+
+    assert_eq!(additive_curve(0), 0.0);
+    assert_eq!(additive_curve(2), 0.0);
+    assert!(additive_curve(3) < 0.01, "qg 3 must stay near zero");
+    assert_eq!(additive_curve(7), 1.0);
+    let mut previous = 0.0;
+    for qg in 0..=7 {
+        let value = additive_curve(qg);
+        assert!(value >= previous, "additive curve inverted at qg {qg}");
+        previous = value;
+    }
+
+    let night = additive_emissive(7, 0.0);
+    assert!(night.red > 0.0 && night.green > 0.0 && night.blue > 0.0);
+    assert!(night.red <= GLOW_ADDITIVE_STRENGTH + 1.0e-6);
+    assert!(night.green < night.red && night.blue < night.green);
+    for daylight in [GLOW_ADDITIVE_DAY_THRESHOLD, 0.6, 1.0] {
+        let day = additive_emissive(7, daylight);
+        assert_eq!(
+            (day.red, day.green, day.blue),
+            (0.0, 0.0, 0.0),
+            "additive leaked into daylight {daylight}"
+        );
+    }
+    let forest = additive_emissive(2, 0.0);
+    assert_eq!((forest.red, forest.green, forest.blue), (0.0, 0.0, 0.0));
+
+    let mut assets = Assets::<StandardMaterial>::default();
+    let base: [Handle<StandardMaterial>; 6] = std::array::from_fn(|species| {
+        assets.add(StandardMaterial {
+            base_color: species_color(species),
+            ..default()
+        })
+    });
+
+    let mut c3 = CanopyLightBake::new(true, false);
+    let handle = c3.material_for(0, (0, 224), &base, &mut assets, 0.0);
+    let c3_material = assets.get(&handle).expect("C3 material");
+    let want = baked_color(0, (0, 224), 0.0).to_linear();
+    let got = c3_material.base_color.to_linear();
+    assert!((want.red - got.red).abs() < 1.0e-6);
+    assert!((want.green - got.green).abs() < 1.0e-6);
+    assert!((want.blue - got.blue).abs() < 1.0e-6);
+    assert_eq!(c3_material.emissive.red, 0.0);
+
+    let mut c4 = CanopyLightBake::new(true, true);
+    let night_handle = c4.material_for(0, (0, 224), &base, &mut assets, 0.0);
+    let night_material = assets.get(&night_handle).expect("C4 night material");
+    assert!(night_material.emissive.red > 0.0);
+    let day_handle = c4.material_for(1, (0, 224), &base, &mut assets, 1.0);
+    let day_material = assets.get(&day_handle).expect("C4 day material");
+    assert_eq!(day_material.emissive.red, 0.0);
 }
 
 #[test]
@@ -558,7 +643,7 @@ fn quantization_buckets_and_cache() {
             ..default()
         })
     });
-    let mut bake = CanopyLightBake::new(true);
+    let mut bake = CanopyLightBake::new(true, false);
     let first = bake.material_for(0, (0, 0), &base, &mut assets, 1.0);
     let same = bake.material_for(0, (31, 31), &base, &mut assets, 1.0);
     assert_eq!(first, same, "same bucket must share a handle");
@@ -580,7 +665,7 @@ fn quantization_cache_caps_at_384() {
             ..default()
         })
     });
-    let mut bake = CanopyLightBake::new(true);
+    let mut bake = CanopyLightBake::new(true, false);
     for species in 0u8..6 {
         for qa in 0u8..8 {
             for qg in 0u8..8 {
