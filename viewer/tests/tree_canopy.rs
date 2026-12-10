@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 
 use seattle_viewer::citypack::CityPack;
+use seattle_viewer::cloud_shadow::{CloudShadowExtension, CloudShadowMaterial};
 use seattle_viewer::tree_canopy::{
     COLUMN_CAP, CanopyDataset, CanopyLightBake, GLOW_ADDITIVE_DAY_THRESHOLD,
     GLOW_ADDITIVE_STRENGTH, MAX_BAKE_MATERIALS, NEUTRAL_SHADE, RING_MAX_M, RING_MIN_M, RING_PAD_M,
@@ -493,11 +494,14 @@ fn format_contract() {
 
 #[test]
 fn neutral_matches_off() {
-    let mut assets = Assets::<StandardMaterial>::default();
-    let base: [Handle<StandardMaterial>; 6] = std::array::from_fn(|species| {
-        assets.add(StandardMaterial {
-            base_color: species_color(species),
-            ..default()
+    let mut assets = Assets::<CloudShadowMaterial>::default();
+    let base: [Handle<CloudShadowMaterial>; 6] = std::array::from_fn(|species| {
+        assets.add(CloudShadowMaterial {
+            base: StandardMaterial {
+                base_color: species_color(species),
+                ..default()
+            },
+            extension: CloudShadowExtension::default(),
         })
     });
     for daylight in [0.0_f32, 0.5, 1.0] {
@@ -505,6 +509,7 @@ fn neutral_matches_off() {
         let base_color = assets
             .get(&base[0])
             .expect("base material")
+            .base
             .base_color
             .to_linear();
         assert!((neutral.red - base_color.red).abs() < 1.0e-6);
@@ -512,12 +517,26 @@ fn neutral_matches_off() {
         assert!((neutral.blue - base_color.blue).abs() < 1.0e-6);
 
         let mut off = CanopyLightBake::new(false, false);
-        let handle = off.material_for(0, (0, 0), &base, &mut assets, daylight);
+        let handle = off.material_for(
+            0,
+            (0, 0),
+            &base,
+            &mut assets,
+            &CloudShadowExtension::default(),
+            daylight,
+        );
         assert_eq!(handle, base[0], "bake off must be the neutral handle");
         assert_eq!(off.generated(), 0);
 
         let mut on = CanopyLightBake::new(true, false);
-        let handle = on.material_for(0, NEUTRAL_SHADE, &base, &mut assets, daylight);
+        let handle = on.material_for(
+            0,
+            NEUTRAL_SHADE,
+            &base,
+            &mut assets,
+            &CloudShadowExtension::default(),
+            daylight,
+        );
         assert_eq!(handle, base[0], "neutral bytes must be the neutral handle");
         assert_eq!(on.generated(), 0);
     }
@@ -526,18 +545,25 @@ fn neutral_matches_off() {
     // a black emissive.
     for daylight in [0.0_f32, 0.5, 1.0] {
         let mut c3 = CanopyLightBake::new(true, false);
-        let handle = c3.material_for(0, (32, 32), &base, &mut assets, daylight);
+        let handle = c3.material_for(
+            0,
+            (32, 32),
+            &base,
+            &mut assets,
+            &CloudShadowExtension::default(),
+            daylight,
+        );
         let material = assets.get(&handle).expect("C3 material");
         let want = baked_color(0, (32, 32), daylight).to_linear();
-        let got = material.base_color.to_linear();
+        let got = material.base.base_color.to_linear();
         assert!((want.red - got.red).abs() < 1.0e-6);
         assert!((want.green - got.green).abs() < 1.0e-6);
         assert!((want.blue - got.blue).abs() < 1.0e-6);
         assert_eq!(
             (
-                material.emissive.red,
-                material.emissive.green,
-                material.emissive.blue
+                material.base.emissive.red,
+                material.base.emissive.green,
+                material.base.emissive.blue
             ),
             (0.0, 0.0, 0.0),
             "additive off must leave emissive black"
@@ -580,31 +606,55 @@ fn additive_night_gate_curve_and_c3_exactness() {
     let forest = additive_emissive(2, 0.0);
     assert_eq!((forest.red, forest.green, forest.blue), (0.0, 0.0, 0.0));
 
-    let mut assets = Assets::<StandardMaterial>::default();
-    let base: [Handle<StandardMaterial>; 6] = std::array::from_fn(|species| {
-        assets.add(StandardMaterial {
-            base_color: species_color(species),
-            ..default()
+    let mut assets = Assets::<CloudShadowMaterial>::default();
+    let base: [Handle<CloudShadowMaterial>; 6] = std::array::from_fn(|species| {
+        assets.add(CloudShadowMaterial {
+            base: StandardMaterial {
+                base_color: species_color(species),
+                ..default()
+            },
+            extension: CloudShadowExtension::default(),
         })
     });
 
     let mut c3 = CanopyLightBake::new(true, false);
-    let handle = c3.material_for(0, (0, 224), &base, &mut assets, 0.0);
+    let handle = c3.material_for(
+        0,
+        (0, 224),
+        &base,
+        &mut assets,
+        &CloudShadowExtension::default(),
+        0.0,
+    );
     let c3_material = assets.get(&handle).expect("C3 material");
     let want = baked_color(0, (0, 224), 0.0).to_linear();
-    let got = c3_material.base_color.to_linear();
+    let got = c3_material.base.base_color.to_linear();
     assert!((want.red - got.red).abs() < 1.0e-6);
     assert!((want.green - got.green).abs() < 1.0e-6);
     assert!((want.blue - got.blue).abs() < 1.0e-6);
-    assert_eq!(c3_material.emissive.red, 0.0);
+    assert_eq!(c3_material.base.emissive.red, 0.0);
 
     let mut c4 = CanopyLightBake::new(true, true);
-    let night_handle = c4.material_for(0, (0, 224), &base, &mut assets, 0.0);
+    let night_handle = c4.material_for(
+        0,
+        (0, 224),
+        &base,
+        &mut assets,
+        &CloudShadowExtension::default(),
+        0.0,
+    );
     let night_material = assets.get(&night_handle).expect("C4 night material");
-    assert!(night_material.emissive.red > 0.0);
-    let day_handle = c4.material_for(1, (0, 224), &base, &mut assets, 1.0);
+    assert!(night_material.base.emissive.red > 0.0);
+    let day_handle = c4.material_for(
+        1,
+        (0, 224),
+        &base,
+        &mut assets,
+        &CloudShadowExtension::default(),
+        1.0,
+    );
     let day_material = assets.get(&day_handle).expect("C4 day material");
-    assert_eq!(day_material.emissive.red, 0.0);
+    assert_eq!(day_material.base.emissive.red, 0.0);
 }
 
 #[test]
@@ -636,33 +686,67 @@ fn quantization_buckets_and_cache() {
     assert!((night1.red - night0.red - night_step).abs() < 1.0e-5);
     assert!(night_step > 0.0);
 
-    let mut assets = Assets::<StandardMaterial>::default();
-    let base: [Handle<StandardMaterial>; 6] = std::array::from_fn(|species| {
-        assets.add(StandardMaterial {
-            base_color: species_color(species),
-            ..default()
+    let mut assets = Assets::<CloudShadowMaterial>::default();
+    let base: [Handle<CloudShadowMaterial>; 6] = std::array::from_fn(|species| {
+        assets.add(CloudShadowMaterial {
+            base: StandardMaterial {
+                base_color: species_color(species),
+                ..default()
+            },
+            extension: CloudShadowExtension::default(),
         })
     });
     let mut bake = CanopyLightBake::new(true, false);
-    let first = bake.material_for(0, (0, 0), &base, &mut assets, 1.0);
-    let same = bake.material_for(0, (31, 31), &base, &mut assets, 1.0);
+    let first = bake.material_for(
+        0,
+        (0, 0),
+        &base,
+        &mut assets,
+        &CloudShadowExtension::default(),
+        1.0,
+    );
+    let same = bake.material_for(
+        0,
+        (31, 31),
+        &base,
+        &mut assets,
+        &CloudShadowExtension::default(),
+        1.0,
+    );
     assert_eq!(first, same, "same bucket must share a handle");
     assert_eq!(bake.generated(), 1);
-    let next = bake.material_for(0, (32, 32), &base, &mut assets, 1.0);
+    let next = bake.material_for(
+        0,
+        (32, 32),
+        &base,
+        &mut assets,
+        &CloudShadowExtension::default(),
+        1.0,
+    );
     assert_ne!(first, next, "adjacent bucket must use another handle");
     assert_eq!(bake.generated(), 2);
-    let neutral = bake.material_for(0, NEUTRAL_SHADE, &base, &mut assets, 1.0);
+    let neutral = bake.material_for(
+        0,
+        NEUTRAL_SHADE,
+        &base,
+        &mut assets,
+        &CloudShadowExtension::default(),
+        1.0,
+    );
     assert_eq!(neutral, base[0]);
     assert_eq!(bake.generated(), 2);
 }
 
 #[test]
 fn quantization_cache_caps_at_384() {
-    let mut assets = Assets::<StandardMaterial>::default();
-    let base: [Handle<StandardMaterial>; 6] = std::array::from_fn(|species| {
-        assets.add(StandardMaterial {
-            base_color: species_color(species),
-            ..default()
+    let mut assets = Assets::<CloudShadowMaterial>::default();
+    let base: [Handle<CloudShadowMaterial>; 6] = std::array::from_fn(|species| {
+        assets.add(CloudShadowMaterial {
+            base: StandardMaterial {
+                base_color: species_color(species),
+                ..default()
+            },
+            extension: CloudShadowExtension::default(),
         })
     });
     let mut bake = CanopyLightBake::new(true, false);
@@ -670,7 +754,14 @@ fn quantization_cache_caps_at_384() {
         for qa in 0u8..8 {
             for qg in 0u8..8 {
                 let shade = (qa << 5, qg << 5);
-                bake.material_for(species, shade, &base, &mut assets, 0.5);
+                bake.material_for(
+                    species,
+                    shade,
+                    &base,
+                    &mut assets,
+                    &CloudShadowExtension::default(),
+                    0.5,
+                );
             }
         }
     }
@@ -680,7 +771,14 @@ fn quantization_cache_caps_at_384() {
     for species in 0u8..6 {
         for qa in 0u8..8 {
             for qg in 0u8..8 {
-                bake.material_for(species, (qa << 5, qg << 5), &base, &mut assets, 0.5);
+                bake.material_for(
+                    species,
+                    (qa << 5, qg << 5),
+                    &base,
+                    &mut assets,
+                    &CloudShadowExtension::default(),
+                    0.5,
+                );
             }
         }
     }

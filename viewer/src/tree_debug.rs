@@ -22,6 +22,7 @@ use bevy::time::Real;
 
 use crate::camera::FlyCamera;
 use crate::citypack::STREAM_WORLD_OFFSET;
+use crate::cloud_shadow::{CloudShadowExtension, CloudShadowMaterial};
 use crate::geology::Geology;
 use crate::tree_canopy::{
     CELL_M, COLUMN_SINK_M, COLUMN_WIDTH, CanopyColumn, CanopyDataset, TILE_M, TileKey, TreeCanopy,
@@ -90,8 +91,8 @@ pub struct DebugViewLabel;
 
 #[derive(Resource)]
 pub struct DebugMaterials {
-    pub pressure: Handle<StandardMaterial>,
-    pub next: Handle<StandardMaterial>,
+    pub pressure: Handle<CloudShadowMaterial>,
+    pub next: Handle<CloudShadowMaterial>,
     pub stream_in: Handle<StandardMaterial>,
     pub stream_far: Handle<StandardMaterial>,
     pub stream_out: Handle<StandardMaterial>,
@@ -102,23 +103,50 @@ pub struct DebugMaterials {
 
 impl FromWorld for DebugMaterials {
     fn from_world(world: &mut World) -> Self {
-        let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
-        let mut make = |color: Color| {
-            materials.add(StandardMaterial {
-                base_color: color,
-                unlit: true,
-                ..default()
-            })
+        let (stream_in, stream_far, stream_out, lod_near, lod_mid, lod_far) = {
+            let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+            let mut make = |color: Color| {
+                materials.add(StandardMaterial {
+                    base_color: color,
+                    unlit: true,
+                    ..default()
+                })
+            };
+            (
+                make(Color::srgb(0.08, 0.92, 0.24)),
+                make(Color::srgb(0.95, 0.86, 0.10)),
+                make(Color::srgb(0.62, 0.22, 1.0)),
+                make(Color::srgb(1.0, 0.10, 0.08)),
+                make(Color::srgb(1.0, 0.88, 0.08)),
+                make(Color::srgb(0.12, 0.36, 1.0)),
+            )
+        };
+        let (pressure, next) = {
+            let mut materials = world.resource_mut::<Assets<CloudShadowMaterial>>();
+            let mut make = |color: Color| {
+                materials.add(CloudShadowMaterial {
+                    base: StandardMaterial {
+                        base_color: color,
+                        unlit: true,
+                        ..default()
+                    },
+                    extension: CloudShadowExtension::default(),
+                })
+            };
+            (
+                make(Color::srgb(1.0, 0.48, 0.03)),
+                make(Color::srgb(0.0, 0.86, 1.0)),
+            )
         };
         Self {
-            pressure: make(Color::srgb(1.0, 0.48, 0.03)),
-            next: make(Color::srgb(0.0, 0.86, 1.0)),
-            stream_in: make(Color::srgb(0.08, 0.92, 0.24)),
-            stream_far: make(Color::srgb(0.95, 0.86, 0.10)),
-            stream_out: make(Color::srgb(0.62, 0.22, 1.0)),
-            lod_near: make(Color::srgb(1.0, 0.10, 0.08)),
-            lod_mid: make(Color::srgb(1.0, 0.88, 0.08)),
-            lod_far: make(Color::srgb(0.12, 0.36, 1.0)),
+            pressure,
+            next,
+            stream_in,
+            stream_far,
+            stream_out,
+            lod_near,
+            lod_mid,
+            lod_far,
         }
     }
 }
@@ -265,7 +293,7 @@ pub fn apply_debug_view(world: &mut World) {
             .map(|debug| debug.pressure.clone())
         {
             let mut canopy =
-                world.query::<(&CanopyColumn, &mut MeshMaterial3d<StandardMaterial>)>();
+                world.query::<(&CanopyColumn, &mut MeshMaterial3d<CloudShadowMaterial>)>();
             for (column, mut material) in canopy.iter_mut(world) {
                 let target = if pressure {
                     pressure_material.clone()
@@ -286,7 +314,7 @@ pub fn apply_debug_view(world: &mut World) {
         for entity in old {
             let _ = world.despawn(entity);
         }
-        let mut canopy = world.query::<(&CanopyColumn, &mut MeshMaterial3d<StandardMaterial>)>();
+        let mut canopy = world.query::<(&CanopyColumn, &mut MeshMaterial3d<CloudShadowMaterial>)>();
         for (column, mut material) in canopy.iter_mut(world) {
             if material.0 != column.base_material {
                 material.0 = column.base_material.clone();

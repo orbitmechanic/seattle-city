@@ -8,6 +8,7 @@ use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
 
 use seattle_viewer::camera::FlyCamera;
+use seattle_viewer::cloud_shadow::{CloudShadowExtension, CloudShadowMaterial};
 use seattle_viewer::tree_canopy::CanopyColumn;
 use seattle_viewer::tree_canopy::{
     COLUMN_CAP, CanopyDataset, RING_MAX_M, RING_MIN_M, RING_PAD_M, TileKey, next_admit_candidates,
@@ -23,6 +24,8 @@ fn test_app() -> App {
     app.add_plugins(MinimalPlugins);
     app.add_plugins(AssetPlugin::default());
     app.init_asset::<StandardMaterial>();
+    app.init_asset::<CloudShadowMaterial>();
+    app.init_asset::<Image>();
     app.init_resource::<DebugView>();
     app.init_resource::<DebugMaterials>();
     app
@@ -30,6 +33,7 @@ fn test_app() -> App {
 
 struct Scene {
     base: Handle<StandardMaterial>,
+    base_canopy: Handle<CloudShadowMaterial>,
     near: Entity,
     far: Entity,
     out: Entity,
@@ -41,6 +45,13 @@ fn scene(app: &mut App) -> Scene {
         .world_mut()
         .resource_mut::<Assets<StandardMaterial>>()
         .add(StandardMaterial::default());
+    let base_canopy = app
+        .world_mut()
+        .resource_mut::<Assets<CloudShadowMaterial>>()
+        .add(CloudShadowMaterial {
+            base: StandardMaterial::default(),
+            extension: CloudShadowExtension::default(),
+        });
     app.world_mut()
         .spawn((FlyCamera::default(), Transform::from_xyz(0.0, 100.0, 0.0)));
     let tree = |app: &mut App, distance: f32, lod: u8| {
@@ -66,14 +77,15 @@ fn scene(app: &mut App) -> Scene {
         .spawn((
             CanopyColumn {
                 tile: TileKey { x: 0, z: 0 },
-                base_material: base.clone(),
+                base_material: base_canopy.clone(),
             },
-            MeshMaterial3d(base.clone()),
+            MeshMaterial3d(base_canopy.clone()),
         ))
         .id();
     app.insert_resource(seattle_viewer::tree_canopy::TreeCanopy::default());
     Scene {
         base,
+        base_canopy,
         near,
         far,
         out,
@@ -86,6 +98,15 @@ fn material(app: &App, entity: Entity) -> Handle<StandardMaterial> {
         .entity(entity)
         .get::<MeshMaterial3d<StandardMaterial>>()
         .expect("material")
+        .0
+        .clone()
+}
+
+fn canopy_material(app: &App, entity: Entity) -> Handle<CloudShadowMaterial> {
+    app.world()
+        .entity(entity)
+        .get::<MeshMaterial3d<CloudShadowMaterial>>()
+        .expect("canopy material")
         .0
         .clone()
 }
@@ -125,18 +146,28 @@ fn material_restoration_at_two_poses() {
         assert_eq!(material(&app, scene.far), mid_debug);
         assert_eq!(material(&app, scene.out), far_debug);
         apply(&mut app, DebugMode::Off);
-        for entity in [scene.near, scene.far, scene.out, scene.canopy] {
+        for entity in [scene.near, scene.far, scene.out] {
             assert_eq!(material(&app, entity), scene.base, "LOD restore");
         }
+        assert_eq!(
+            canopy_material(&app, scene.canopy),
+            scene.base_canopy,
+            "LOD canopy restore"
+        );
 
         apply(&mut app, DebugMode::Stream);
         assert_eq!(material(&app, scene.near), green);
         assert_eq!(material(&app, scene.far), yellow);
         assert_eq!(material(&app, scene.out), violet);
         apply(&mut app, DebugMode::Off);
-        for entity in [scene.near, scene.far, scene.out, scene.canopy] {
+        for entity in [scene.near, scene.far, scene.out] {
             assert_eq!(material(&app, entity), scene.base, "stream restore");
         }
+        assert_eq!(
+            canopy_material(&app, scene.canopy),
+            scene.base_canopy,
+            "stream canopy restore"
+        );
 
         // Cap pressure turns residents amber; clearing it returns them to the
         // species material.
@@ -144,16 +175,21 @@ fn material_restoration_at_two_poses() {
             .resource_mut::<seattle_viewer::tree_canopy::TreeCanopy>()
             .columns = COLUMN_CAP;
         apply(&mut app, DebugMode::Ring);
-        assert_eq!(material(&app, scene.canopy), pressure);
+        assert_eq!(canopy_material(&app, scene.canopy), pressure);
         app.world_mut()
             .resource_mut::<seattle_viewer::tree_canopy::TreeCanopy>()
             .columns = 0;
         apply(&mut app, DebugMode::Ring);
-        assert_eq!(material(&app, scene.canopy), scene.base);
+        assert_eq!(canopy_material(&app, scene.canopy), scene.base_canopy);
         apply(&mut app, DebugMode::Off);
-        for entity in [scene.near, scene.far, scene.out, scene.canopy] {
+        for entity in [scene.near, scene.far, scene.out] {
             assert_eq!(material(&app, entity), scene.base, "ring restore");
         }
+        assert_eq!(
+            canopy_material(&app, scene.canopy),
+            scene.base_canopy,
+            "ring canopy restore"
+        );
     }
 }
 
@@ -163,6 +199,8 @@ fn view_cycle_order() {
     app.add_plugins(MinimalPlugins);
     app.add_plugins(AssetPlugin::default());
     app.init_asset::<StandardMaterial>();
+    app.init_asset::<CloudShadowMaterial>();
+    app.init_asset::<Image>();
     app.insert_resource(ButtonInput::<KeyCode>::default());
     app.add_plugins(TreeDebugPlugin);
     let scene = scene(&mut app);
@@ -193,9 +231,14 @@ fn view_cycle_order() {
         ]
     );
     assert_eq!(app.world().resource::<DebugView>().mode, DebugMode::Off);
-    for entity in [scene.near, scene.far, scene.out, scene.canopy] {
+    for entity in [scene.near, scene.far, scene.out] {
         assert_eq!(material(&app, entity), scene.base, "cycle restore");
     }
+    assert_eq!(
+        canopy_material(&app, scene.canopy),
+        scene.base_canopy,
+        "cycle canopy restore"
+    );
 }
 
 fn asset(relative: &str) -> PathBuf {

@@ -29,6 +29,9 @@ use bevy::time::Real;
 
 use crate::camera::FlyCamera;
 use crate::citypack::STREAM_WORLD_OFFSET;
+use crate::cloud_shadow::{
+    CloudCoverage, CloudShadowExtension, CloudShadowMaterial, shadow_extension, shadow_material,
+};
 use crate::environment::Environment;
 use crate::geology::{Geology, s2_enabled};
 use crate::trees::Trees;
@@ -311,7 +314,7 @@ pub struct CanopyColumn {
     pub tile: TileKey,
     /// Species material for this column, restored exactly when a debug view
     /// exits.
-    pub base_material: Handle<StandardMaterial>,
+    pub base_material: Handle<CloudShadowMaterial>,
 }
 
 struct TileState {
@@ -321,7 +324,7 @@ struct TileState {
 
 /// One cached material per `(species, sky_ao bucket, glow bucket)`.
 struct BakeEntry {
-    handle: Handle<StandardMaterial>,
+    handle: Handle<CloudShadowMaterial>,
     species: u8,
     qa: u8,
     qg: u8,
@@ -399,10 +402,11 @@ impl CanopyLightBake {
         &mut self,
         species: u8,
         shade: (u8, u8),
-        base: &[Handle<StandardMaterial>; SPECIES_COUNT],
-        assets: &mut Assets<StandardMaterial>,
+        base: &[Handle<CloudShadowMaterial>; SPECIES_COUNT],
+        assets: &mut Assets<CloudShadowMaterial>,
+        cloud: &CloudShadowExtension,
         daylight: f32,
-    ) -> Handle<StandardMaterial> {
+    ) -> Handle<CloudShadowMaterial> {
         let species_index = species as usize;
         if !self.enabled || shade == NEUTRAL_SHADE {
             return base[species_index].clone();
@@ -428,6 +432,7 @@ impl CanopyLightBake {
             qg,
             daylight,
             self.additive,
+            cloud,
         ));
         self.generated += 1;
         self.entries.insert(
@@ -442,7 +447,7 @@ impl CanopyLightBake {
         handle
     }
 
-    fn refresh(&mut self, assets: &mut Assets<StandardMaterial>, daylight: f32) {
+    fn refresh(&mut self, assets: &mut Assets<CloudShadowMaterial>, daylight: f32) {
         if !self.enabled {
             self.last_daylight = daylight;
             return;
@@ -454,7 +459,7 @@ impl CanopyLightBake {
         for entry in self.entries.values() {
             if let Some(mut material) = assets.get_mut(&entry.handle) {
                 apply_baked_color(
-                    &mut material,
+                    &mut material.base,
                     entry.species as usize,
                     entry.qa,
                     entry.qg,
@@ -472,14 +477,18 @@ fn baked_material(
     qg: u8,
     daylight: f32,
     additive: bool,
-) -> StandardMaterial {
-    let mut material = StandardMaterial {
+    cloud: &CloudShadowExtension,
+) -> CloudShadowMaterial {
+    let mut base = StandardMaterial {
         perceptual_roughness: 0.98,
         metallic: 0.0,
         ..default()
     };
-    apply_baked_color(&mut material, species, qa, qg, daylight, additive);
-    material
+    apply_baked_color(&mut base, species, qa, qg, daylight, additive);
+    CloudShadowMaterial {
+        base,
+        extension: cloud.clone(),
+    }
 }
 
 fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -557,8 +566,9 @@ fn apply_baked_color(
 #[derive(Resource)]
 pub struct TreeCanopyAssets {
     pub(crate) mesh: Handle<Mesh>,
-    pub(crate) materials: [Handle<StandardMaterial>; SPECIES_COUNT],
+    pub(crate) materials: [Handle<CloudShadowMaterial>; SPECIES_COUNT],
     pub(crate) bake: CanopyLightBake,
+    pub(crate) cloud: CloudShadowExtension,
 }
 
 #[derive(Resource)]
@@ -650,7 +660,8 @@ impl Plugin for TreeCanopyPlugin {
 fn canopy_setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<CloudShadowMaterial>>,
+    coverage: Option<Res<CloudCoverage>>,
 ) {
     if !s2_enabled() {
         return;
@@ -667,14 +678,18 @@ fn canopy_setup(
         }
     };
     let mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let cloud = shadow_extension(coverage.as_deref());
     let materials = std::array::from_fn(|index| {
         let color = CANOPY_COLORS[index];
-        materials.add(StandardMaterial {
-            base_color: Color::linear_rgb(color[0], color[1], color[2]),
-            perceptual_roughness: 0.98,
-            metallic: 0.0,
-            ..default()
-        })
+        materials.add(shadow_material(
+            StandardMaterial {
+                base_color: Color::linear_rgb(color[0], color[1], color[2]),
+                perceptual_roughness: 0.98,
+                metallic: 0.0,
+                ..default()
+            },
+            coverage.as_deref(),
+        ))
     });
     let enabled = std::env::var_os(LIGHT_BAKE_ENV).is_none();
     let additive = std::env::var_os(GLOW_ADDITIVE_ENV).is_none();
@@ -683,6 +698,7 @@ fn canopy_setup(
         mesh,
         materials,
         bake,
+        cloud,
     });
     commands.insert_resource(TreeCanopy {
         hard_off: std::env::var_os("TREES_PROXY_OFF").is_some()
@@ -856,7 +872,7 @@ fn canopy_ring(
     mut canopy: Option<ResMut<TreeCanopy>>,
     dataset: Option<Res<CanopyDataset>>,
     mut assets: Option<ResMut<TreeCanopyAssets>>,
-    mut material_assets: ResMut<Assets<StandardMaterial>>,
+    mut material_assets: ResMut<Assets<CloudShadowMaterial>>,
     geology: Option<Res<Geology>>,
     trees: Option<Res<Trees>>,
     env: Res<Environment>,
@@ -962,6 +978,7 @@ fn canopy_ring(
             mesh,
             materials,
             bake,
+            cloud,
         } = &mut **assets;
         spawn_tile(
             &mut commands,
@@ -969,6 +986,7 @@ fn canopy_ring(
             materials,
             bake,
             &mut material_assets,
+            cloud,
             &geology,
             canopy,
             key,
@@ -986,9 +1004,10 @@ fn canopy_ring(
 fn spawn_tile(
     commands: &mut Commands,
     mesh: &Handle<Mesh>,
-    base_materials: &[Handle<StandardMaterial>; SPECIES_COUNT],
+    base_materials: &[Handle<CloudShadowMaterial>; SPECIES_COUNT],
     bake: &mut CanopyLightBake,
-    material_assets: &mut Assets<StandardMaterial>,
+    material_assets: &mut Assets<CloudShadowMaterial>,
+    cloud: &CloudShadowExtension,
     geology: &Geology,
     canopy: &mut TreeCanopy,
     key: TileKey,
@@ -1008,6 +1027,7 @@ fn spawn_tile(
             shade,
             base_materials,
             material_assets,
+            cloud,
             daylight,
         );
         let entity = commands
@@ -1043,7 +1063,7 @@ fn spawn_tile(
 
 fn canopy_light_bake_refresh(
     mut assets: Option<ResMut<TreeCanopyAssets>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<CloudShadowMaterial>>,
     env: Res<Environment>,
 ) {
     let Some(assets) = assets.as_mut() else {
