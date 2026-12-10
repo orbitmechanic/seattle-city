@@ -1,0 +1,16 @@
+{
+  "pose": "ballard_table (x -3658, z -6945, eye 210), overcast",
+  "window": "1440x900 forced via hyprctl before each run",
+  "method": "warm A/B, then interleaved A/B/A/B; CANOPY_GAUNTLET=table, on measure",
+  "warm": {
+    "C1": {"avg_fps": 17.6, "p50_ms": 56.4, "p99_ms": 69.6, "columns": 23971},
+    "C2": {"avg_fps": 19.1, "p50_ms": 51.6, "p99_ms": 64.1, "columns": 23982}
+  },
+  "runs": [
+    {"label": "C1 A1", "avg_fps": 17.2, "p50_ms": 57.9, "p99_ms": 66.8, "columns": 23971},
+    {"label": "C2 B1", "avg_fps": 19.1, "p50_ms": 52.0, "p99_ms": 64.4, "columns": 23576},
+    {"label": "C1 A2", "avg_fps": 18.6, "p50_ms": 53.6, "p99_ms": 64.8, "columns": 23981},
+    {"label": "C2 B2", "avg_fps": 19.5, "p50_ms": 51.5, "p99_ms": 62.1, "columns": 23531}
+  ],
+  "verdict": "C2 debug-OFF is at or above the C1 tag in both pairs; no debug-OFF regression."
+}
