@@ -1,0 +1,65 @@
+{
+  "generated": "2026-12-10",
+  "hardware": "AMD Ryzen 5 3500U / Radeon Vega Mobile, 8 logical cores",
+  "method": "release binary, 16-18 s run, CLOUD COVERAGE log every 2 s; render_ms is the steady CPU field render, lattice_build_ms is the one-time hash lattice build",
+  "configs": [
+    {
+      "size": 128,
+      "hz": 10,
+      "render_ms_median": 2.2,
+      "render_ms_range": [
+        1.98,
+        3.59
+      ],
+      "render_ms_max": 3.75,
+      "lattice_build_ms": 9.74,
+      "updates_observed": 106
+    },
+    {
+      "size": 128,
+      "hz": 20,
+      "render_ms_median": 2.5,
+      "render_ms_range": [
+        2.19,
+        2.96
+      ],
+      "render_ms_max": 11.52,
+      "lattice_build_ms": 5.52,
+      "updates_observed": 164
+    },
+    {
+      "size": 256,
+      "hz": 10,
+      "render_ms_median": 4.3,
+      "render_ms_range": [
+        3.69,
+        4.67
+      ],
+      "render_ms_max": 7.03,
+      "lattice_build_ms": 6.64,
+      "updates_observed": 90
+    },
+    {
+      "size": 256,
+      "hz": 20,
+      "render_ms_median": 4.6,
+      "render_ms_range": [
+        4.13,
+        5.68
+      ],
+      "render_ms_max": 6.96,
+      "lattice_build_ms": 5.28,
+      "updates_observed": 157
+    }
+  ],
+  "settled": {
+    "size": 128,
+    "hz": 10,
+    "reason": "256x256 render is 3.7-4.7 ms/update, about twice the 2 ms target; 128x128/10 Hz is 2.0-3.6 ms/update (median ~2.2 ms) and the 10 Hz average is ~0.22 ms/frame. 128x128/20 Hz doubles the average for no visible drift gain. This is the approved first fallback. Lattice build is one-time (~10 ms) at startup and is not a per-frame cost."
+  },
+  "notes": [
+    "The field is the low-deck FBM/threshold at scale 420 m, drift (4,-6), wind advection, over a 12 km square centered at (61000,-2000).",
+    "The integer hash lattice is cached across updates with an 8-unit margin; a rebuild only happens when the wind offset leaves the margin (many minutes).",
+    "CLOUD_SHADOWS_OFF=1 skips updates; the material extension will return identity in that state."
+  ]
+}

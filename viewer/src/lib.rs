@@ -11,6 +11,7 @@ pub mod city_tuning;
 pub mod citypack;
 pub mod clock;
 pub mod clock_compat;
+pub mod cloud_shadow;
 pub mod collision;
 pub mod detail;
 pub mod details;

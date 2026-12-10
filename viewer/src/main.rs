@@ -543,6 +543,7 @@ fn main() {
     .add_plugins(NeighborhoodPlugin)
     .add_plugins(CityRestorationPlugin)
     .add_plugins(WeatherPlugin)
+    .add_plugins(seattle_viewer::cloud_shadow::CloudCoveragePlugin)
     .add_plugins(MotionPlugin)
     .add_plugins(LightningPlugin)
     .add_plugins(MinimapPlugin)
