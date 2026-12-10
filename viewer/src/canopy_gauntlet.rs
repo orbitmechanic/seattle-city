@@ -146,6 +146,8 @@ enum Mode {
     Dash,
     Captures,
     Debug,
+    Pair,
+    LightBake,
 }
 
 impl Mode {
@@ -155,6 +157,8 @@ impl Mode {
             "dash" => Some(Self::Dash),
             "captures" => Some(Self::Captures),
             "debug" => Some(Self::Debug),
+            "pair" => Some(Self::Pair),
+            "lightbake" => Some(Self::LightBake),
             _ => None,
         }
     }
@@ -165,6 +169,8 @@ impl Mode {
             Self::Dash => "canopy_perf_dash.json",
             Self::Captures => "canopy_captures.json",
             Self::Debug => "canopy_debug_perf.json",
+            Self::Pair => "canopy_perf_c3.json",
+            Self::LightBake => "canopy_lightbake.json",
         }
     }
 }
@@ -208,7 +214,7 @@ fn gauntlet_setup(mut commands: Commands) {
         return;
     };
     let Some(mode) = Mode::parse(&raw) else {
-        warn!("CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures)");
+        warn!("CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake)");
         return;
     };
     let actions = match mode {
@@ -367,6 +373,59 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Debug(DebugMode::Stream),
             Action::Wait(0.6),
             Action::Capture("dbg_seam_annulus.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Finish,
+        ],
+        Mode::Pair => vec![
+            Action::Pose(BALLARD_TABLE),
+            Action::Clock(12.0 * 60.0),
+            Action::Canopy(true),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Measure {
+                name: "ballard_day",
+                secs: MEASURE_SECS,
+            },
+            Action::Clock(NIGHT_MINUTE),
+            Action::Wait(2.0),
+            Action::Measure {
+                name: "ballard_night",
+                secs: MEASURE_SECS,
+            },
+            Action::Pose(V2_SLOPE),
+            Action::Clock(12.0 * 60.0),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Measure {
+                name: "wallingford_day",
+                secs: MEASURE_SECS,
+            },
+            Action::Clock(NIGHT_MINUTE),
+            Action::Wait(2.0),
+            Action::Measure {
+                name: "wallingford_night",
+                secs: MEASURE_SECS,
+            },
+            Action::Finish,
+        ],
+        Mode::LightBake => vec![
+            Action::Canopy(true),
+            Action::Pose(V2_SLOPE),
+            Action::Clock(12.0 * 60.0),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("lightbake_day_wallingford.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(BEACON_NIGHT),
+            Action::Clock(NIGHT_MINUTE),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(2.0),
+            Action::Capture("lightbake_night_carpet.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(SEAM_DUSK),
+            Action::Clock(DUSK_MINUTE),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(1.0),
+            Action::Capture("lightbake_dusk_seam.png"),
             Action::Wait(CAPTURE_WAIT),
             Action::Finish,
         ],
@@ -840,6 +899,8 @@ fn finish(world: &mut World, state: &mut Gauntlet) {
             Mode::Dash => "dash",
             Mode::Captures => "captures",
             Mode::Debug => "debug",
+            Mode::Pair => "pair",
+            Mode::LightBake => "lightbake",
         }),
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
