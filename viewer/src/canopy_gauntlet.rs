@@ -112,6 +112,7 @@ enum Action {
     Clock(f64),
     Canopy(bool),
     Footprint(bool),
+    Fov(f32),
     Weather(WeatherKind),
     Wait(f32),
     WaitStable {
@@ -120,6 +121,12 @@ enum Action {
     Measure {
         name: &'static str,
         secs: f32,
+    },
+    ClockSweep {
+        from: f64,
+        to: f64,
+        secs: f32,
+        name: &'static str,
     },
     Capture(&'static str),
     Dash {
@@ -148,6 +155,10 @@ enum Mode {
     Debug,
     Pair,
     LightBake,
+    GlowPair,
+    GlowCaptures,
+    GlowDusk,
+    LodFlip,
 }
 
 impl Mode {
@@ -159,6 +170,10 @@ impl Mode {
             "debug" => Some(Self::Debug),
             "pair" => Some(Self::Pair),
             "lightbake" => Some(Self::LightBake),
+            "glowpair" => Some(Self::GlowPair),
+            "glowcaptures" => Some(Self::GlowCaptures),
+            "glowdusk" => Some(Self::GlowDusk),
+            "lodflip" => Some(Self::LodFlip),
             _ => None,
         }
     }
@@ -171,6 +186,10 @@ impl Mode {
             Self::Debug => "canopy_debug_perf.json",
             Self::Pair => "canopy_perf_c3.json",
             Self::LightBake => "canopy_lightbake.json",
+            Self::GlowPair => "canopy_glow_pair.json",
+            Self::GlowCaptures => "canopy_glow_captures.json",
+            Self::GlowDusk => "canopy_glow_dusk.json",
+            Self::LodFlip => "canopy_lod_decision.json",
         }
     }
 }
@@ -214,7 +233,9 @@ fn gauntlet_setup(mut commands: Commands) {
         return;
     };
     let Some(mode) = Mode::parse(&raw) else {
-        warn!("CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake)");
+        warn!(
+            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip)"
+        );
         return;
     };
     let actions = match mode {
@@ -436,6 +457,165 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(CAPTURE_WAIT),
             Action::Finish,
         ],
+        Mode::GlowPair => vec![
+            Action::Canopy(true),
+            Action::Pose(BALLARD_TABLE),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Overcast),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Measure {
+                name: "ballard_day",
+                secs: MEASURE_SECS,
+            },
+            Action::Pose(BEACON_NIGHT),
+            Action::Clock(NIGHT_MINUTE),
+            Action::Weather(WeatherKind::Clear),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(2.0),
+            Action::Measure {
+                name: "beacon_night",
+                secs: MEASURE_SECS,
+            },
+            Action::Pose(SEAM_DUSK),
+            Action::Clock(DUSK_MINUTE),
+            Action::Weather(WeatherKind::Fair),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ClockSweep {
+                from: DUSK_MINUTE,
+                to: 19.625 * 60.0,
+                secs: 6.0,
+                name: "dusk_sweep",
+            },
+            Action::Finish,
+        ],
+        Mode::GlowCaptures => vec![
+            Action::Canopy(true),
+            Action::Pose(V2_SLOPE),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Overcast),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("glowday_identity.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(BEACON_NIGHT),
+            Action::Clock(NIGHT_MINUTE),
+            Action::Weather(WeatherKind::Clear),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(2.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("glownight_carpet.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(V2_SLOPE),
+            Action::Clock(NIGHT_MINUTE),
+            Action::Weather(WeatherKind::Clear),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(2.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("glownight_wallingford.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(SEAM_DUSK),
+            Action::Clock(DUSK_MINUTE),
+            Action::Weather(WeatherKind::Fair),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(1.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("glowdusk_identity.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::ClockSweep {
+                from: DUSK_MINUTE,
+                to: 19.625 * 60.0,
+                secs: 6.0,
+                name: "dusk_sweep",
+            },
+            Action::Wait(0.5),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("glowdusk_transition.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Finish,
+        ],
+        Mode::GlowDusk => vec![
+            Action::Canopy(true),
+            Action::Pose(SEAM_DUSK),
+            Action::Clock(DUSK_MINUTE),
+            Action::Weather(WeatherKind::Fair),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::Wait(1.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("glowdusk_identity.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::ClockSweep {
+                from: DUSK_MINUTE,
+                to: 19.625 * 60.0,
+                secs: 6.0,
+                name: "dusk_sweep",
+            },
+            Action::Wait(0.5),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("glowdusk_transition.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Finish,
+        ],
+        Mode::LodFlip => vec![
+            Action::Canopy(true),
+            Action::Pose(V2_SLOPE),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Clear),
+            Action::WaitStable { max: FILL_MAX_SECS },
+            Action::ForceWindow,
+            Action::Footprint(false),
+            Action::Debug(DebugMode::Lod),
+            Action::Wait(1.0),
+            Action::Capture("lodflip_distancelod.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Footprint(true),
+            Action::Wait(1.0),
+            Action::Capture("lodflip_footprintlod.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Debug(DebugMode::Off),
+            Action::Footprint(false),
+            Action::Wait(1.0),
+            Action::Capture("lodflip_scene_distance.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Footprint(true),
+            Action::Wait(1.0),
+            Action::Capture("lodflip_scene_footprint.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Fov(25.0),
+            Action::Footprint(false),
+            Action::Wait(1.0),
+            Action::Measure {
+                name: "zoom25_dist",
+                secs: MEASURE_SECS,
+            },
+            Action::Footprint(true),
+            Action::Wait(1.0),
+            Action::Measure {
+                name: "zoom25_fp",
+                secs: MEASURE_SECS,
+            },
+            Action::Fov(100.0),
+            Action::Footprint(false),
+            Action::Wait(1.0),
+            Action::Measure {
+                name: "wide100_dist",
+                secs: MEASURE_SECS,
+            },
+            Action::Footprint(true),
+            Action::Wait(1.0),
+            Action::Measure {
+                name: "wide100_fp",
+                secs: MEASURE_SECS,
+            },
+            Action::Fov(70.0),
+            Action::Finish,
+        ],
     };
     info!("CANOPY_GAUNTLET: mode {raw}, {} actions", actions.len());
     commands.insert_resource(Gauntlet {
@@ -568,6 +748,7 @@ fn gauntlet_step(world: &mut World) {
         | Action::Clock(_)
         | Action::Canopy(_)
         | Action::Footprint(_)
+        | Action::Fov(_)
         | Action::Weather(_)
         | Action::Debug(_)
         | Action::ForceWindow => {
@@ -618,6 +799,38 @@ fn gauntlet_step(world: &mut World) {
                 );
                 info!(
                     "CANOPY GAUNTLET: {name} avg {avg_fps:.1} fps p50 {p50:.1} ms p99 {p99:.1} ms columns {columns} tiles {tiles}"
+                );
+                advance(&mut state);
+            }
+        }
+        Action::ClockSweep {
+            from,
+            to,
+            secs,
+            name,
+        } => {
+            let t = (state.elapsed / secs.max(0.001)).clamp(0.0, 1.0);
+            if let Some(mut clock) = world.get_resource_mut::<SimClock>() {
+                clock.minute_of_day = from + (to - from) * t as f64;
+            }
+            state.samples.push(frame_ms);
+            if state.elapsed >= secs {
+                let (avg_fps, p50, p99) = summary(&state.samples);
+                let max_ms = state.samples.iter().copied().fold(0.0_f32, f32::max);
+                state.results.insert(
+                    name.to_string(),
+                    json!({
+                        "avg_fps": round1(avg_fps),
+                        "p50_ms": round2(p50),
+                        "p99_ms": round2(p99),
+                        "max_ms": round2(max_ms),
+                        "samples": state.samples.len(),
+                        "from_minute": from,
+                        "to_minute": to,
+                    }),
+                );
+                info!(
+                    "CANOPY GAUNTLET: {name} avg {avg_fps:.1} fps p50 {p50:.1} ms p99 {p99:.1} max {max_ms:.1} ms"
                 );
                 advance(&mut state);
             }
@@ -768,6 +981,15 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
                 trees.footprint_lod = on;
             }
         }
+        Action::Fov(degrees) => {
+            if let Ok(mut projection) = world
+                .query_filtered::<&mut Projection, With<crate::camera::FlyCamera>>()
+                .single_mut(world)
+                && let Projection::Perspective(perspective) = &mut *projection
+            {
+                perspective.fov = degrees.to_radians();
+            }
+        }
         Action::Weather(kind) => {
             if let Some(mut weather) = world.get_resource_mut::<Weather>() {
                 weather.auto = false;
@@ -829,6 +1051,12 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
         }
         Action::Measure { .. } => {
             state.samples.clear();
+        }
+        Action::ClockSweep { from, .. } => {
+            state.samples.clear();
+            if let Some(mut clock) = world.get_resource_mut::<SimClock>() {
+                clock.minute_of_day = from;
+            }
         }
         _ => {}
     }
@@ -908,6 +1136,10 @@ fn finish(world: &mut World, state: &mut Gauntlet) {
             Mode::Debug => "debug",
             Mode::Pair => "pair",
             Mode::LightBake => "lightbake",
+            Mode::GlowPair => "glowpair",
+            Mode::GlowCaptures => "glowcaptures",
+            Mode::GlowDusk => "glowdusk",
+            Mode::LodFlip => "lodflip",
         }),
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

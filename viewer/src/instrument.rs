@@ -187,12 +187,13 @@ fn draw_instruments(
             .as_ref()
             .map(|assets| {
                 format!(
-                    "{} mats {}",
+                    "{} add {} mats {}",
                     if assets.bake.enabled() { "on" } else { "off" },
+                    if assets.bake.additive() { "on" } else { "off" },
                     assets.bake.live_materials()
                 )
             })
-            .unwrap_or_else(|| "off".to_string());
+            .unwrap_or_else(|| "off add off".to_string());
         body.0.push_str(&format!(
             "\nTREES active {active}  canopy {columns} cols / {tiles} tiles  bake {bake}  debug {view}"
         ));

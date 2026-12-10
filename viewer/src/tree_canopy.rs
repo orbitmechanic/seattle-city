@@ -22,6 +22,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
+use bevy::color::LinearRgba;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::time::Real;
@@ -74,12 +75,25 @@ const SPECIES_COUNT: usize = 6;
 /// `TREES_LIGHT_BAKE_OFF=1` forces the neutral species handles, which is the
 /// v1-equivalent shading and the rollback/A-B switch.
 pub const LIGHT_BAKE_ENV: &str = "TREES_LIGHT_BAKE_OFF";
+/// `TREES_GLOW_ADDITIVE_OFF=1` keeps the CANO shading but zeroes the additive
+/// night emissive term, reproducing C3 exactly.
+pub const GLOW_ADDITIVE_ENV: &str = "TREES_GLOW_ADDITIVE_OFF";
 /// Day AO maps to `DAY_FLOOR + (1 - DAY_FLOOR) * sky_ao`.
 const DAY_FLOOR: f32 = 0.35;
 /// Night glow maps to `NIGHT_FLOOR + (1 - NIGHT_FLOOR) * glow`.
 const NIGHT_FLOOR: f32 = 0.20;
 /// Recolour cached materials only after the daylight value moves this much.
 const BAKE_REFRESH_DELTA: f32 = 0.01;
+/// Additive night glow: zero at and above this daylight, full at night.
+pub const GLOW_ADDITIVE_DAY_THRESHOLD: f32 = 0.50;
+/// Additive glow begins at this bucket fraction (qg ~ 4) and reaches full at
+/// qg = 7. Forest buckets below it stay exactly at C3 darkness.
+const GLOW_ADDITIVE_CURVE_START: f32 = 0.40;
+/// Linear emissive radiance at qg = 7 and full night. Tuned post-tonemap
+/// against the fixed Beacon night pair; a few percent of base luminance.
+pub const GLOW_ADDITIVE_STRENGTH: f32 = 0.08;
+/// Warm sodium/LED tint for the additive term, linear RGB.
+pub const GLOW_ADDITIVE_WARM: [f32; 3] = [1.0, 0.55, 0.22];
 /// Hard guard on the quantised material cache: 6 species x 8 x 8 buckets.
 /// The cache is lazy and retained for the process lifetime, so this is the
 /// true worst case, not a per-frame bound.
@@ -335,6 +349,7 @@ pub fn bucket_fraction(level: u8) -> f32 {
 #[derive(Resource)]
 pub struct CanopyLightBake {
     enabled: bool,
+    additive: bool,
     generated: usize,
     entries: HashMap<(u8, u8, u8), BakeEntry>,
     last_daylight: f32,
@@ -343,14 +358,18 @@ pub struct CanopyLightBake {
 
 impl Default for CanopyLightBake {
     fn default() -> Self {
-        Self::new(std::env::var_os(LIGHT_BAKE_ENV).is_none())
+        Self::new(
+            std::env::var_os(LIGHT_BAKE_ENV).is_none(),
+            std::env::var_os(GLOW_ADDITIVE_ENV).is_none(),
+        )
     }
 }
 
 impl CanopyLightBake {
-    pub fn new(enabled: bool) -> Self {
+    pub fn new(enabled: bool, additive: bool) -> Self {
         Self {
             enabled,
+            additive,
             generated: 0,
             entries: HashMap::new(),
             last_daylight: -1.0,
@@ -360,6 +379,10 @@ impl CanopyLightBake {
 
     pub fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    pub fn additive(&self) -> bool {
+        self.additive
     }
 
     pub fn live_materials(&self) -> usize {
@@ -399,7 +422,13 @@ impl CanopyLightBake {
             }
             return base[species_index].clone();
         }
-        let handle = assets.add(baked_material(species_index, qa, qg, daylight));
+        let handle = assets.add(baked_material(
+            species_index,
+            qa,
+            qg,
+            daylight,
+            self.additive,
+        ));
         self.generated += 1;
         self.entries.insert(
             slot,
@@ -430,20 +459,54 @@ impl CanopyLightBake {
                     entry.qa,
                     entry.qg,
                     daylight,
+                    self.additive,
                 );
             }
         }
     }
 }
 
-fn baked_material(species: usize, qa: u8, qg: u8, daylight: f32) -> StandardMaterial {
+fn baked_material(
+    species: usize,
+    qa: u8,
+    qg: u8,
+    daylight: f32,
+    additive: bool,
+) -> StandardMaterial {
     let mut material = StandardMaterial {
         perceptual_roughness: 0.98,
         metallic: 0.0,
         ..default()
     };
-    apply_baked_color(&mut material, species, qa, qg, daylight);
+    apply_baked_color(&mut material, species, qa, qg, daylight, additive);
     material
+}
+
+fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Additive glow weight per quantised glow bucket. Zero for forest buckets
+/// below the curve start, full at `qg = 7`.
+pub fn additive_curve(qg: u8) -> f32 {
+    smoothstep_f32(GLOW_ADDITIVE_CURVE_START, 1.0, bucket_fraction(qg))
+}
+
+/// Night gate for the additive term: 0 at daylight >= 0.5, 1 at full night.
+pub fn additive_night_gate(daylight: f32) -> f32 {
+    smoothstep_f32(GLOW_ADDITIVE_DAY_THRESHOLD, 0.0, daylight)
+}
+
+/// Linear emissive radiance for a quantised glow bucket at this daylight.
+/// Zero in daylight and for deep-forest buckets, so day/dusk stay C3-exact.
+pub fn additive_emissive(qg: u8, daylight: f32) -> LinearRgba {
+    let amount = GLOW_ADDITIVE_STRENGTH * additive_curve(qg) * additive_night_gate(daylight);
+    LinearRgba::rgb(
+        GLOW_ADDITIVE_WARM[0] * amount,
+        GLOW_ADDITIVE_WARM[1] * amount,
+        GLOW_ADDITIVE_WARM[2] * amount,
+    )
 }
 
 /// The neutral species colour, independent of daylight. Exposed for the
@@ -470,18 +533,25 @@ fn shaded_factor(qa: u8, qg: u8, daylight: f32) -> f32 {
 
 /// Day uses `sky_ao` as a self-shadow multiplier; night uses `glow` as the
 /// retention of the existing city-glow lift. Neutral `(255, 255)` is exactly
-/// the v1 species colour at every daylight value.
+/// the v1 species colour at every daylight value. The additive emissive term
+/// is zero when `additive` is off, which is the C3-exact path.
 fn apply_baked_color(
     material: &mut StandardMaterial,
     species: usize,
     qa: u8,
     qg: u8,
     daylight: f32,
+    additive: bool,
 ) {
     let color = CANOPY_COLORS[species.min(SPECIES_COUNT - 1)];
     let factor = shaded_factor(qa, qg, daylight);
     material.base_color =
         Color::linear_rgb(color[0] * factor, color[1] * factor, color[2] * factor);
+    material.emissive = if additive {
+        additive_emissive(qg, daylight)
+    } else {
+        LinearRgba::rgb(0.0, 0.0, 0.0)
+    };
 }
 
 #[derive(Resource)]
@@ -606,7 +676,9 @@ fn canopy_setup(
             ..default()
         })
     });
-    let bake = CanopyLightBake::new(std::env::var_os(LIGHT_BAKE_ENV).is_none());
+    let enabled = std::env::var_os(LIGHT_BAKE_ENV).is_none();
+    let additive = std::env::var_os(GLOW_ADDITIVE_ENV).is_none();
+    let bake = CanopyLightBake::new(enabled, additive);
     commands.insert_resource(TreeCanopyAssets {
         mesh,
         materials,
@@ -625,12 +697,9 @@ fn canopy_setup(
     );
     match dataset.shading_range() {
         Some((sky, glow)) => info!(
-            "TREES LIGHT BAKE: {} (CANO v2 sky_ao {}..{} glow {}..{}; neutral {})",
-            if std::env::var_os(LIGHT_BAKE_ENV).is_none() {
-                "on"
-            } else {
-                "off"
-            },
+            "TREES LIGHT BAKE: {} additive {} (CANO v2 sky_ao {}..{} glow {}..{}; neutral {})",
+            if enabled { "on" } else { "off" },
+            if additive { "on" } else { "off" },
             sky.0,
             sky.1,
             glow.0,
