@@ -17,6 +17,7 @@ use crate::citypack::{
     CityPack, Evaluations, PackStreet, STREAM_WORLD_OFFSET, wanted_neighborhoods,
 };
 use crate::clock::SimClock;
+use crate::cloud_shadow::{CloudCoverage, CloudShadowMaterial, shadow_material};
 use crate::weather::{Weather, WeatherKind};
 use destructibles_bevy::building::{BuildingDetail, spawn_building_world_lod};
 use destructibles_core::family::MaterialFamily;
@@ -248,9 +249,9 @@ pub struct Geology {
     pub loaded_buildings: usize,
     start_instant: crate::clock_compat::Instant,
     first_chunk_reported: bool,
-    pub terrain_material: Handle<StandardMaterial>,
+    pub terrain_material: Handle<CloudShadowMaterial>,
     pub water_material: Handle<StandardMaterial>,
-    pub road_material: Handle<StandardMaterial>,
+    pub road_material: Handle<CloudShadowMaterial>,
     pub terrain: HashMap<(i32, i32), Entity>,
     pub roads: HashMap<usize, Entity>,
     pub terrain_loads: usize,
@@ -311,6 +312,8 @@ fn setup_geology(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cloud_materials: ResMut<Assets<CloudShadowMaterial>>,
+    coverage: Option<Res<CloudCoverage>>,
 ) {
     if !s2_enabled() {
         return;
@@ -349,13 +352,16 @@ fn setup_geology(
     .map(|file| file.assignments)
     .unwrap_or_default();
     let pack = CityPack::open_pack().expect("citypack for streets");
-    let terrain_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.18, 0.26, 0.16),
-        perceptual_roughness: 0.96,
-        metallic: 0.0,
-        cull_mode: None,
-        ..default()
-    });
+    let terrain_material = cloud_materials.add(shadow_material(
+        StandardMaterial {
+            base_color: Color::srgb(0.18, 0.26, 0.16),
+            perceptual_roughness: 0.96,
+            metallic: 0.0,
+            cull_mode: None,
+            ..default()
+        },
+        coverage.as_deref(),
+    ));
     let water_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.055, 0.18, 0.26),
         unlit: true,
@@ -375,12 +381,15 @@ fn setup_geology(
     // same split, so one mesh per bank is enough.
     let box_mesh = meshes.add(proxy_boxes_mesh(&[(Vec3::ZERO, Vec3::ONE, 0, [1.0; 4], 0)]));
     let box_mesh_warm = meshes.add(proxy_boxes_mesh(&[(Vec3::ZERO, Vec3::ONE, 1, [1.0; 4], 0)]));
-    let road_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.17, 0.17, 0.18),
-        perceptual_roughness: 0.9,
-        cull_mode: None,
-        ..default()
-    });
+    let road_material = cloud_materials.add(shadow_material(
+        StandardMaterial {
+            base_color: Color::srgb(0.17, 0.17, 0.18),
+            perceptual_roughness: 0.9,
+            cull_mode: None,
+            ..default()
+        },
+        coverage.as_deref(),
+    ));
     // Ground underside: a deep dirt slab under the streamed terrain so a
     // camera clamped at grade never sees under-map void.
     let dirt = materials.add(StandardMaterial {
