@@ -19,7 +19,7 @@
 //! - `TREES_PROXY_OFF=1`, `TREES_OFF=1` and `Trees.disabled` all disable the
 //!   proxies; the stationing-panel checkbox toggles the same state live.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
 use bevy::light::NotShadowCaster;
@@ -80,10 +80,10 @@ const DAY_FLOOR: f32 = 0.35;
 const NIGHT_FLOOR: f32 = 0.20;
 /// Recolour cached materials only after the daylight value moves this much.
 const BAKE_REFRESH_DELTA: f32 = 0.01;
-/// Hard guard on per-(tile,species) material handles. The resident ring is
-/// capped by `COLUMN_CAP` and averages ~19 columns per tile, so this is above
-/// the realistic resident set; crossing it logs and falls back to neutral.
-pub const MAX_BAKE_MATERIALS: usize = 8_192;
+/// Hard guard on the quantised material cache: 6 species x 8 x 8 buckets.
+/// The cache is lazy and retained for the process lifetime, so this is the
+/// true worst case, not a per-frame bound.
+pub const MAX_BAKE_MATERIALS: usize = SPECIES_COUNT * 8 * 8;
 
 /// Near-field palette, in linear RGB (the same values the tree meshes bake into
 /// vertex colours). The far columns therefore read as the same forest.
@@ -305,27 +305,38 @@ struct TileState {
     columns: usize,
 }
 
+/// One cached material per `(species, sky_ao bucket, glow bucket)`.
 struct BakeEntry {
     handle: Handle<StandardMaterial>,
     species: u8,
-    shade: (u8, u8),
-    last_used: u64,
+    qa: u8,
+    qg: u8,
 }
 
-/// Per-(tile, species) material cache for the CANO v2 shading bytes.
+/// Shading is quantised 3 bits per channel (8 levels) **only at cache-key
+/// time**. The decoded tile bytes stay exact; two tiles in the same bucket
+/// share a material handle.
+pub fn quantize_shade(shade: (u8, u8)) -> (u8, u8) {
+    (shade.0 >> 5, shade.1 >> 5)
+}
+
+/// Bucket `0..=7` maps linearly to `0..=1`.
+pub fn bucket_fraction(level: u8) -> f32 {
+    level.min(7) as f32 / 7.0
+}
+
+/// Per-`(species, quantised sky_ao, quantised glow)` material cache.
 ///
-/// The cache is pruned to the resident ring every frame, so its size is bounded
-/// by resident tiles x species actually present, not by the whole 17 292-tile
-/// dataset. `last_used` is an LRU clock; if the hard guard is crossed the
-/// material falls back to the neutral species handle rather than leaking
-/// handles.
+/// There are at most `6 * 8 * 8 = 384` keys, so handles are created lazily on
+/// first use and retained for the process lifetime; nothing is evicted and
+/// re-admission does not churn materials. Neutral `(255, 255)` and the
+/// `TREES_LIGHT_BAKE_OFF` switch both return the original species handle, so
+/// they stay exact handle swaps.
 #[derive(Resource)]
 pub struct CanopyLightBake {
     enabled: bool,
     generated: usize,
-    evicted: usize,
-    entries: HashMap<(TileKey, u8), BakeEntry>,
-    clock: u64,
+    entries: HashMap<(u8, u8, u8), BakeEntry>,
     last_daylight: f32,
     budget_warned: bool,
 }
@@ -341,9 +352,7 @@ impl CanopyLightBake {
         Self {
             enabled,
             generated: 0,
-            evicted: 0,
             entries: HashMap::new(),
-            clock: 0,
             last_daylight: -1.0,
             budget_warned: false,
         }
@@ -361,68 +370,47 @@ impl CanopyLightBake {
         self.generated
     }
 
-    pub fn evicted(&self) -> usize {
-        self.evicted
-    }
-
     /// The handle a column should use. With the bake off this is exactly the
     /// neutral species handle, so `neutral_matches_off` is a handle swap.
-    fn material_for(
+    pub fn material_for(
         &mut self,
-        key: TileKey,
         species: u8,
         shade: (u8, u8),
         base: &[Handle<StandardMaterial>; SPECIES_COUNT],
         assets: &mut Assets<StandardMaterial>,
         daylight: f32,
     ) -> Handle<StandardMaterial> {
+        let species_index = species as usize;
         if !self.enabled || shade == NEUTRAL_SHADE {
-            return base[species as usize].clone();
+            return base[species_index].clone();
         }
-        let slot = (key, species);
-        if let Some(entry) = self.entries.get_mut(&slot) {
-            self.clock += 1;
-            entry.last_used = self.clock;
+        let (qa, qg) = quantize_shade(shade);
+        let slot = (species, qa, qg);
+        if let Some(entry) = self.entries.get(&slot) {
             return entry.handle.clone();
         }
         if self.entries.len() >= MAX_BAKE_MATERIALS {
             if !self.budget_warned {
                 self.budget_warned = true;
                 warn!(
-                    "TREES LIGHT BAKE: material cache hit the {} handle guard; new tiles fall back to neutral",
+                    "TREES LIGHT BAKE: quantised cache hit the {} handle guard; new buckets fall back to neutral",
                     MAX_BAKE_MATERIALS
                 );
             }
-            return base[species as usize].clone();
+            return base[species_index].clone();
         }
-        let handle = assets.add(baked_material(species as usize, shade, daylight));
+        let handle = assets.add(baked_material(species_index, qa, qg, daylight));
         self.generated += 1;
-        self.clock += 1;
         self.entries.insert(
             slot,
             BakeEntry {
                 handle: handle.clone(),
                 species,
-                shade,
-                last_used: self.clock,
+                qa,
+                qg,
             },
         );
         handle
-    }
-
-    /// Drop entries for tiles that left the ring. This is the resident-set
-    /// bound; the LRU clock only orders the remaining entries for diagnostics.
-    fn retain_live(&mut self, live: &HashSet<TileKey>) {
-        let stale: Vec<(TileKey, u8)> = self
-            .entries
-            .keys()
-            .filter(|(key, _species)| !live.contains(key))
-            .copied()
-            .collect();
-        for slot in stale {
-            self.entries.remove(&slot);
-            self.evicted += 1;
-        }
     }
 
     fn refresh(&mut self, assets: &mut Assets<StandardMaterial>, daylight: f32) {
@@ -435,24 +423,49 @@ impl CanopyLightBake {
         }
         self.last_daylight = daylight;
         for entry in self.entries.values() {
-            if entry.shade == NEUTRAL_SHADE {
-                continue;
-            }
             if let Some(mut material) = assets.get_mut(&entry.handle) {
-                apply_baked_color(&mut material, entry.species as usize, entry.shade, daylight);
+                apply_baked_color(
+                    &mut material,
+                    entry.species as usize,
+                    entry.qa,
+                    entry.qg,
+                    daylight,
+                );
             }
         }
     }
 }
 
-fn baked_material(species: usize, shade: (u8, u8), daylight: f32) -> StandardMaterial {
+fn baked_material(species: usize, qa: u8, qg: u8, daylight: f32) -> StandardMaterial {
     let mut material = StandardMaterial {
         perceptual_roughness: 0.98,
         metallic: 0.0,
         ..default()
     };
-    apply_baked_color(&mut material, species, shade, daylight);
+    apply_baked_color(&mut material, species, qa, qg, daylight);
     material
+}
+
+/// The neutral species colour, independent of daylight. Exposed for the
+/// neutral/off equivalence test.
+pub fn species_color(species: usize) -> Color {
+    let color = CANOPY_COLORS[species.min(SPECIES_COUNT - 1)];
+    Color::linear_rgb(color[0], color[1], color[2])
+}
+
+/// The colour a quantised bucket produces. Exposed for the edge tests.
+pub fn baked_color(species: usize, shade: (u8, u8), daylight: f32) -> Color {
+    let (qa, qg) = quantize_shade(shade);
+    let color = CANOPY_COLORS[species.min(SPECIES_COUNT - 1)];
+    let factor = shaded_factor(qa, qg, daylight);
+    Color::linear_rgb(color[0] * factor, color[1] * factor, color[2] * factor)
+}
+
+fn shaded_factor(qa: u8, qg: u8, daylight: f32) -> f32 {
+    let day_factor = DAY_FLOOR + (1.0 - DAY_FLOOR) * bucket_fraction(qa);
+    let night_factor = NIGHT_FLOOR + (1.0 - NIGHT_FLOOR) * bucket_fraction(qg);
+    let t = daylight.clamp(0.0, 1.0);
+    night_factor + (day_factor - night_factor) * t
 }
 
 /// Day uses `sky_ao` as a self-shadow multiplier; night uses `glow` as the
@@ -461,18 +474,12 @@ fn baked_material(species: usize, shade: (u8, u8), daylight: f32) -> StandardMat
 fn apply_baked_color(
     material: &mut StandardMaterial,
     species: usize,
-    shade: (u8, u8),
+    qa: u8,
+    qg: u8,
     daylight: f32,
 ) {
     let color = CANOPY_COLORS[species.min(SPECIES_COUNT - 1)];
-    if shade == NEUTRAL_SHADE {
-        material.base_color = Color::linear_rgb(color[0], color[1], color[2]);
-        return;
-    }
-    let day_factor = DAY_FLOOR + (1.0 - DAY_FLOOR) * (shade.0 as f32 / 255.0);
-    let night_factor = NIGHT_FLOOR + (1.0 - NIGHT_FLOOR) * (shade.1 as f32 / 255.0);
-    let t = daylight.clamp(0.0, 1.0);
-    let factor = night_factor + (day_factor - night_factor) * t;
+    let factor = shaded_factor(qa, qg, daylight);
     material.base_color =
         Color::linear_rgb(color[0] * factor, color[1] * factor, color[2] * factor);
 }
@@ -804,7 +811,6 @@ fn canopy_ring(
         if !canopy.tiles.is_empty() {
             evict_all(canopy);
         }
-        assets.bake.retain_live(&HashSet::new());
         return;
     }
     let (Some(dataset), Some(geology)) = (dataset, geology) else {
@@ -905,8 +911,6 @@ fn canopy_ring(
             break;
         }
     }
-    let live: HashSet<TileKey> = canopy.tiles.keys().copied().collect();
-    assets.bake.retain_live(&live);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -931,7 +935,6 @@ fn spawn_tile(
         let height = (record.height_cm as f32 / 100.0).max(2.0);
         let species = (record.species as usize).min(SPECIES_COUNT - 1);
         let material = bake.material_for(
-            key,
             species as u8,
             shade,
             base_materials,
