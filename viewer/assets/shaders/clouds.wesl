@@ -10,6 +10,8 @@ import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> extra: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<uniform> camera: vec4<f32>;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> anchor: vec4<f32>;
+
 fn hash21(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
 }
@@ -43,7 +45,12 @@ fn fbm(p: vec2<f32>) -> f32 {
 fn fragment(in: VertexOutput) -> FragmentOutput {
     let scale = max(extra.y, 1.0);
     let wind_offset = data.zw * data.x * 0.0016;
-    let p = in.world_position.xz / scale + wind_offset;
+    // The low deck snaps its disc centre to a world grid. Subtract the anchor,
+    // then add it back in scale space: the FBM domain is world_position.xz, so
+    // the pattern is continuous across the snap and the visible deck and the
+    // shadow field sample the same world-fixed function.
+    let world = in.world_position.xz;
+    let p = (world - anchor.xy) / scale + anchor.xy / scale + wind_offset;
     let n = fbm(p * 1.45) * 0.72 + fbm(p * 3.2 + vec2<f32>(11.3, 7.1)) * 0.28;
 
     let cover = clamp(data.y, 0.0, 1.0);

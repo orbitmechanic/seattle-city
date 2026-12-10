@@ -473,6 +473,10 @@ pub fn handle_weather_keys(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<
     }
 }
 
+/// The low overcast deck snaps its disc centre to this world grid so the
+/// visible deck's coverage and rim are world-fixed, not camera-relative.
+const CLOUD_ANCHOR_SNAP_M: f32 = 2_000.0;
+
 #[derive(Asset, AsBindGroup, Debug, Clone, TypePath)]
 pub struct CloudMaterial {
     #[uniform(0)]
@@ -486,6 +490,12 @@ pub struct CloudMaterial {
     /// xyz = camera position; soft-particle fade near the deck.
     #[uniform(4)]
     pub camera: Vec4,
+    /// xy = world-space deck anchor. The low overcast deck snaps this to a
+    /// coarse grid so the disc coverage (and its rim) is world-fixed; the
+    /// shader keeps the FBM domain at `world_position.xz / scale` by adding
+    /// the anchor back after subtracting it.
+    #[uniform(5)]
+    pub anchor: Vec4,
 }
 
 impl Material for CloudMaterial {
@@ -673,6 +683,7 @@ pub fn setup_weather(
             shade: Vec4::new(0.35, 0.38, 0.44, 0.0),
             extra: Vec4::new(0.0, scale, 0.0, 0.0),
             camera: Vec4::ZERO,
+            anchor: Vec4::ZERO,
         });
         commands.spawn((
             Name::new(name),
@@ -701,6 +712,7 @@ pub fn setup_weather(
         shade: Vec4::new(0.34, 0.36, 0.40, 0.0),
         extra: Vec4::new(0.0, 420.0, 0.0, 0.0),
         camera: Vec4::ZERO,
+        anchor: Vec4::ZERO,
     });
     commands.spawn((
         Name::new("CloudDeckOvercastLow"),
@@ -733,11 +745,24 @@ pub fn setup_weather(
         Transform::IDENTITY,
         Visibility::Hidden,
     ));
+    info!(
+        "CLOUD DECK: world anchor {} snap {:.0} m",
+        if std::env::var_os("CLOUD_DECK_ANCHOR_OFF").is_some() {
+            "off"
+        } else {
+            "on"
+        },
+        CLOUD_ANCHOR_SNAP_M
+    );
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+fn snap_grid(value: f32, step: f32) -> f32 {
+    (value / step).round() * step
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -778,9 +803,21 @@ pub fn update_weather_visuals(
     let shade = sky * 0.46 + Vec3::new(0.018, 0.022, 0.030) * daylight + Vec3::splat(flash * 0.25);
 
     let deck_altitude = crate::city_rhythm::cloud_deck_altitude(cover, 410.0);
+    let anchor_off = std::env::var_os("CLOUD_DECK_ANCHOR_OFF").is_some();
     for (mut transform, layer) in &mut cloud_layers {
-        transform.translation.x = cam.x;
-        transform.translation.z = cam.z;
+        // The low overcast deck is the shadow-bearing deck. Snapping its disc
+        // centre to a world grid makes its coverage/rim world-fixed too; the
+        // FBM domain itself stays world-space (see clouds.wesl).
+        let anchor = if layer.low_deck && !anchor_off {
+            Vec2::new(
+                snap_grid(cam.x, CLOUD_ANCHOR_SNAP_M),
+                snap_grid(cam.z, CLOUD_ANCHOR_SNAP_M),
+            )
+        } else {
+            Vec2::new(cam.x, cam.z)
+        };
+        transform.translation.x = anchor.x;
+        transform.translation.z = anchor.y;
         let layer_altitude = if layer.low_deck {
             deck_altitude
         } else {
@@ -811,6 +848,7 @@ pub fn update_weather_visuals(
             material.camera = Vec4::new(cam.x, cam.y, cam.z, 0.0);
             material.shade = Vec4::new(shade.x, shade.y, shade.z, 1.0);
             material.extra = Vec4::new(flash, layer.scale, 0.0, 0.0);
+            material.anchor = Vec4::new(anchor.x, anchor.y, 0.0, 0.0);
         }
     }
 

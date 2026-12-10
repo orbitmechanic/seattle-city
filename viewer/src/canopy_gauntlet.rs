@@ -106,6 +106,34 @@ const BALLARD_LOD: Pose = Pose {
     look: [-4300.0, 18.0, -6100.0],
 };
 
+/// Two adjacent frames either side of the 2 km low-deck snap boundary at
+/// x = -4000, same world look target. The FBM pattern must not jump.
+const SNAP_EDGE_A: Pose = Pose {
+    label: "snap_edge_a",
+    x: -3990.0,
+    z: -6945.0,
+    eye: 600.0,
+    look: [-4300.0, -100.0, -6000.0],
+};
+
+const SNAP_EDGE_B: Pose = Pose {
+    label: "snap_edge_b",
+    x: -4010.0,
+    z: -6945.0,
+    eye: 600.0,
+    look: [-4300.0, -100.0, -6000.0],
+};
+
+/// Above the decks, looking down: the deck pattern is visible, so a seam or
+/// snap pop would be obvious.
+const DECK_TOP: Pose = Pose {
+    label: "deck_top",
+    x: -3658.0,
+    z: -6945.0,
+    eye: 2_600.0,
+    look: [-4300.0, -100.0, -6000.0],
+};
+
 #[derive(Debug, Clone, Copy)]
 enum Action {
     Pose(Pose),
@@ -159,6 +187,7 @@ enum Mode {
     GlowCaptures,
     GlowDusk,
     LodFlip,
+    DeckAnchor,
 }
 
 impl Mode {
@@ -174,6 +203,7 @@ impl Mode {
             "glowcaptures" => Some(Self::GlowCaptures),
             "glowdusk" => Some(Self::GlowDusk),
             "lodflip" => Some(Self::LodFlip),
+            "deckanchor" => Some(Self::DeckAnchor),
             _ => None,
         }
     }
@@ -190,6 +220,7 @@ impl Mode {
             Self::GlowCaptures => "canopy_glow_captures.json",
             Self::GlowDusk => "canopy_glow_dusk.json",
             Self::LodFlip => "canopy_lod_decision.json",
+            Self::DeckAnchor => "canopy_deck_anchor.json",
         }
     }
 }
@@ -234,7 +265,7 @@ fn gauntlet_setup(mut commands: Commands) {
     };
     let Some(mode) = Mode::parse(&raw) else {
         warn!(
-            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip)"
+            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip|deckanchor)"
         );
         return;
     };
@@ -614,6 +645,56 @@ fn gauntlet_setup(mut commands: Commands) {
                 secs: MEASURE_SECS,
             },
             Action::Fov(70.0),
+            Action::Finish,
+        ],
+        Mode::DeckAnchor => vec![
+            Action::Canopy(true),
+            Action::Pose(BALLARD_AERIAL),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Overcast),
+            Action::Wait(3.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("decksnap_ballard.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(V2_SLOPE),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Fair),
+            Action::Wait(3.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("decksnap_slope.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(BEACON_NIGHT),
+            Action::Clock(NIGHT_MINUTE),
+            Action::Weather(WeatherKind::Clear),
+            Action::Wait(3.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("decksnap_beacon.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(SNAP_EDGE_A),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Overcast),
+            Action::Wait(3.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("decksnap_wrap_a.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(SNAP_EDGE_B),
+            Action::Wait(2.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("decksnap_wrap_b.png"),
+            Action::Wait(CAPTURE_WAIT),
+            Action::Pose(DECK_TOP),
+            Action::Clock(12.0 * 60.0),
+            Action::Weather(WeatherKind::Overcast),
+            Action::Wait(3.0),
+            Action::ForceWindow,
+            Action::Wait(0.6),
+            Action::Capture("decksnap_top.png"),
+            Action::Wait(CAPTURE_WAIT),
             Action::Finish,
         ],
     };
@@ -1140,6 +1221,7 @@ fn finish(world: &mut World, state: &mut Gauntlet) {
             Mode::GlowCaptures => "glowcaptures",
             Mode::GlowDusk => "glowdusk",
             Mode::LodFlip => "lodflip",
+            Mode::DeckAnchor => "deckanchor",
         }),
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
