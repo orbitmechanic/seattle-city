@@ -126,12 +126,24 @@ const SNAP_EDGE_B: Pose = Pose {
 
 /// Above the decks, looking down: the deck pattern is visible, so a seam or
 /// snap pop would be obvious.
-const DECK_TOP: Pose = Pose {
-    label: "deck_top",
+/// Low sun-facing oblique: the shafts land anti-solar and rake toward the
+/// viewer; the deck edge and the city shadows share the frame.
+const SUN_LOW: Pose = Pose {
+    label: "sun_low",
     x: -3658.0,
     z: -6945.0,
-    eye: 2_600.0,
-    look: [-4300.0, -100.0, -6000.0],
+    eye: 180.0,
+    look: [-5500.0, 250.0, -7800.0],
+};
+
+/// Lower oblique drift pose: deck edge in the upper frame, ground shadows
+/// below. The camera looks west-south toward the sun path.
+const DRIFT_OBLIQUE: Pose = Pose {
+    label: "drift_oblique",
+    x: -3658.0,
+    z: -6945.0,
+    eye: 180.0,
+    look: [-5500.0, 100.0, -7800.0],
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -693,7 +705,7 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(0.6),
             Action::Capture("decksnap_wrap_b.png"),
             Action::Wait(CAPTURE_WAIT),
-            Action::Pose(DECK_TOP),
+            Action::Pose(DRIFT_OBLIQUE),
             Action::Clock(12.0 * 60.0),
             Action::Weather(WeatherKind::Overcast),
             Action::Wait(3.0),
@@ -769,7 +781,7 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(0.6),
             Action::Capture("cloudshadows_night_identity.png"),
             Action::Wait(CAPTURE_WAIT),
-            Action::Pose(SEAM_DUSK),
+            Action::Pose(SUN_LOW),
             Action::Clock(17.5 * 60.0),
             Action::Weather(WeatherKind::Fair),
             Action::WaitStable { max: FILL_MAX_SECS },
@@ -777,7 +789,7 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(0.6),
             Action::Capture("cloudshadows_beams.png"),
             Action::Wait(CAPTURE_WAIT),
-            Action::Pose(DECK_TOP),
+            Action::Pose(DRIFT_OBLIQUE),
             Action::Clock(12.0 * 60.0),
             Action::Weather(WeatherKind::Overcast),
             Action::WaitStable { max: FILL_MAX_SECS },

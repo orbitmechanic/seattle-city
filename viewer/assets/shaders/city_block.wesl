@@ -257,15 +257,18 @@ fn fragment(
     // C5 cloud shadow: the R8 field already has the sun/lightning gate; w is
     // the CLOUD_SHADOWS_OFF identity switch. Direct sun is cut much more than
     // ambient; the global overcast factor is already in the light.
-    let cloud_size = max(cloud_params.z, 1.0);
-    let cloud_uv = (pbr_input.world_position.xz - cloud_params.xy) / cloud_size
-        + vec2<f32>(0.5);
-    let cloud = textureSampleLevel(
-        cloud_shadow_texture,
-        cloud_shadow_sampler,
-        cloud_uv,
-        0.0
-    ).r * clamp(cloud_params.w, 0.0, 1.0);
+    var cloud = 0.0;
+    if (cloud_params.w > 0.0) {
+        let cloud_size = max(cloud_params.z, 1.0);
+        let cloud_uv = (pbr_input.world_position.xz - cloud_params.xy) / cloud_size
+            + vec2<f32>(0.5);
+        cloud = textureSampleLevel(
+            cloud_shadow_texture,
+            cloud_shadow_sampler,
+            cloud_uv,
+            0.0
+        ).r * clamp(cloud_params.w, 0.0, 1.0);
+    }
     pbr_input.directional_shadow_factor *= 1.0 - 0.75 * cloud;
     pbr_input.diffuse_occlusion *= vec3<f32>(1.0 - 0.25 * cloud);
 

@@ -31,10 +31,13 @@ fn fragment(
     // xy = world centre, z = world size, w = enabled. The R8 field already
     // contains the sun/lightning gate; multiply by w so CLOUD_SHADOWS_OFF is
     // exactly identity.
-    let size = max(cover_params.z, 1.0);
-    let uv = (pbr_input.world_position.xz - cover_params.xy) / size + vec2<f32>(0.5);
-    let shadow = textureSampleLevel(cover_texture, cover_sampler, uv, 0.0).r
-        * clamp(cover_params.w, 0.0, 1.0);
+    var shadow = 0.0;
+    if (cover_params.w > 0.0) {
+        let size = max(cover_params.z, 1.0);
+        let uv = (pbr_input.world_position.xz - cover_params.xy) / size + vec2<f32>(0.5);
+        shadow = textureSampleLevel(cover_texture, cover_sampler, uv, 0.0).r
+            * clamp(cover_params.w, 0.0, 1.0);
+    }
 
     // Clouds cut direct sun much more than ambient; the global overcast factor
     // is already in DirectionalLight.illuminance, so this is relative only.

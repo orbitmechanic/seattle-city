@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
 
+use crate::city_material::CityMaterial;
 use crate::environment::Environment;
 use crate::weather::Weather;
 
@@ -150,7 +151,7 @@ pub struct CloudCoveragePlugin;
 impl Plugin for CloudCoveragePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CloudCoverage>()
-            .add_systems(Update, update_coverage);
+            .add_systems(Update, (update_coverage, update_cloud_shadow_activity));
     }
 }
 
@@ -223,6 +224,36 @@ impl FromWorld for CloudCoverage {
             lattice_builds: 0,
             data: Vec::new(),
         }
+    }
+}
+
+/// Night is a uniform-gated identity: params.w=0 so the material shader can
+/// skip the coverage sample entirely.
+pub fn cloud_shadow_active(daylight: f32, enabled: bool) -> f32 {
+    if enabled && daylight > 0.05 { 1.0 } else { 0.0 }
+}
+
+fn update_cloud_shadow_activity(
+    env: Res<Environment>,
+    coverage: Option<Res<CloudCoverage>>,
+    mut cloud_materials: ResMut<Assets<CloudShadowMaterial>>,
+    mut city_materials: ResMut<Assets<CityMaterial>>,
+    mut last: Local<(f32, usize, usize)>,
+) {
+    let active = cloud_shadow_active(
+        env.daylight,
+        coverage.is_some_and(|coverage| coverage.enabled),
+    );
+    let key = (active, cloud_materials.len(), city_materials.len());
+    if *last == key {
+        return;
+    }
+    *last = key;
+    for (_, material) in cloud_materials.iter_mut() {
+        material.extension.params.w = active;
+    }
+    for (_, material) in city_materials.iter_mut() {
+        material.extension.cloud_params.w = active;
     }
 }
 
@@ -559,6 +590,14 @@ mod tests {
         let data = sample(12.0, 0.82);
         assert_eq!(data.len(), 32 * 32);
         assert!(data.iter().any(|value| *value > 0));
+    }
+
+    #[test]
+    fn night_activity_is_uniform_zero() {
+        assert_eq!(cloud_shadow_active(0.0, true), 0.0);
+        assert_eq!(cloud_shadow_active(0.04, true), 0.0);
+        assert_eq!(cloud_shadow_active(1.0, false), 0.0);
+        assert_eq!(cloud_shadow_active(0.5, true), 1.0);
     }
 
     #[test]
