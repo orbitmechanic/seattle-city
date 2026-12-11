@@ -136,16 +136,6 @@ const SUN_LOW: Pose = Pose {
     look: [-5500.0, 250.0, -7800.0],
 };
 
-/// Lower oblique drift pose: deck edge in the upper frame, ground shadows
-/// below. The camera looks west-south toward the sun path.
-const DRIFT_OBLIQUE: Pose = Pose {
-    label: "drift_oblique",
-    x: -3658.0,
-    z: -6945.0,
-    eye: 180.0,
-    look: [-5500.0, 100.0, -7800.0],
-};
-
 #[derive(Debug, Clone, Copy)]
 enum Action {
     Pose(Pose),
@@ -705,9 +695,9 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(0.6),
             Action::Capture("decksnap_wrap_b.png"),
             Action::Wait(CAPTURE_WAIT),
-            Action::Pose(DRIFT_OBLIQUE),
+            Action::Pose(V2_SLOPE),
             Action::Clock(12.0 * 60.0),
-            Action::Weather(WeatherKind::Overcast),
+            Action::Weather(WeatherKind::Fair),
             Action::Wait(3.0),
             Action::ForceWindow,
             Action::Wait(0.6),
@@ -789,9 +779,9 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(0.6),
             Action::Capture("cloudshadows_beams.png"),
             Action::Wait(CAPTURE_WAIT),
-            Action::Pose(DRIFT_OBLIQUE),
+            Action::Pose(V2_SLOPE),
             Action::Clock(12.0 * 60.0),
-            Action::Weather(WeatherKind::Overcast),
+            Action::Weather(WeatherKind::Fair),
             Action::WaitStable { max: FILL_MAX_SECS },
             Action::ForceWindow,
             Action::Wait(0.6),

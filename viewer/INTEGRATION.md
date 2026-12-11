@@ -3310,3 +3310,27 @@ case; no ambient attenuation change was made.
 
 **Status:** night early-out and tighter protocol landed; beam visual and twice-per-drift alignment
 remain open. No `seattle-c5` tag.
+
+## C5.2 — capture-only alignment/beam finish (canopy-c5, not tagged)
+
+**F4 panel marker.** The coverage-panel camera marker now uses world XZ (the texture/shader space), not
+pack coordinates; it was clamped to the left edge before. `COVERAGE_PANEL_ON=1` and
+`COVERAGE_PANEL_SIZE` are capture-only controls; no new system. The panel is in-frame in the drift
+captures with a cyan camera marker and the 128²/10 Hz label. The R8 field displays as a red coverage
+map with black holes.
+
+**Alignment gate — not met.** Two oblique poses were tried:
+- `drift_oblique` (eye 180, west-south): deck edge and ground both in frame, but the fair-day ground
+  shadows are too subtle to mark against the panel holes.
+- `v2_slope` (eye 100, fair noon): the fair-day dapple is legible, but no deck edge is visible.
+The F4 panel is in frame and the drift frames are captured, but the required **two deck-hole ↔
+shadow correspondences across the drift are not demonstrably marked**. This is the blocking gate.
+
+**Beam — backlog, not a C5 blocker.** `BEAM_TRACE=1` at the sun-facing `sun_low` pose logged
+`BEAMS eligible sun_alt=20.1 holes=0.28 shafts=7`; no shaft renders with shadows on *or* off. The
+suppression path is unit-tested; the missing shaft is C2-era beam legibility. File as backlog.
+
+**Perf/overcast.** The tight A/B/A/B/A/B accepted within-noise result stands. Full-overcast subtlety is
+accepted as physically correct; fair-day slope remains the demonstrative case. No ambient change.
+
+**Status:** capture-only pass complete, alignment gate still blocking, no `seattle-c5` tag.

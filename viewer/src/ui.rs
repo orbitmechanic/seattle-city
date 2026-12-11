@@ -292,6 +292,14 @@ pub fn spawn_coverage_panel(mut commands: Commands, coverage: Option<Res<CloudCo
     let Some(coverage) = coverage else {
         return;
     };
+    // Capture-only controls: start visible and enlarge the map for the
+    // alignment proof. They do not create a new system.
+    let start_visible = std::env::var_os("COVERAGE_PANEL_ON").is_some();
+    let panel_px = std::env::var("COVERAGE_PANEL_SIZE")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .unwrap_or(160.0)
+        .clamp(120.0, 300.0);
     commands
         .spawn((
             CoveragePanel,
@@ -299,7 +307,7 @@ pub fn spawn_coverage_panel(mut commands: Commands, coverage: Option<Res<CloudCo
                 position_type: PositionType::Absolute,
                 right: px(330),
                 bottom: px(14),
-                width: px(174),
+                width: px(panel_px + 14.0),
                 padding: UiRect::all(px(6)),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(4),
@@ -309,12 +317,16 @@ pub fn spawn_coverage_panel(mut commands: Commands, coverage: Option<Res<CloudCo
             },
             BackgroundColor(Color::srgba(0.015, 0.025, 0.05, 0.86)),
             BorderColor::all(Color::srgba(0.40, 0.58, 0.82, 0.55)),
-            Visibility::Hidden,
+            if start_visible {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
         ))
         .with_children(|p| {
             p.spawn(Node {
-                width: px(160),
-                height: px(160),
+                width: px(panel_px),
+                height: px(panel_px),
                 position_type: PositionType::Relative,
                 ..default()
             })
@@ -322,8 +334,8 @@ pub fn spawn_coverage_panel(mut commands: Commands, coverage: Option<Res<CloudCo
                 image.spawn((
                     ImageNode::new(coverage.image.clone()),
                     Node {
-                        width: px(160),
-                        height: px(160),
+                        width: px(panel_px),
+                        height: px(panel_px),
                         ..default()
                     },
                 ));
@@ -337,7 +349,7 @@ pub fn spawn_coverage_panel(mut commands: Commands, coverage: Option<Res<CloudCo
                         height: px(6),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(1.0, 0.2, 0.1)),
+                    BackgroundColor(Color::srgb(0.0, 1.0, 1.0)),
                 ));
             });
             p.spawn((
@@ -384,8 +396,11 @@ pub fn update_coverage_panel(
     let Some(coverage) = coverage else {
         return;
     };
-    let cam = Vec2::new(camera.translation.x - 60_000.0, camera.translation.z);
-    let uv = ((cam - COVERAGE_CENTER) / COVERAGE_WORLD_M + Vec2::splat(0.5))
+    // The coverage texture and shader use world XZ (the +60k stream offset),
+    // so the marker must too; the text keeps the pack-relative CAM for reading.
+    let cam_world = Vec2::new(camera.translation.x, camera.translation.z);
+    let cam_pack = Vec2::new(cam_world.x - 60_000.0, cam_world.y);
+    let uv = ((cam_world - COVERAGE_CENTER) / COVERAGE_WORLD_M + Vec2::splat(0.5))
         .clamp(Vec2::ZERO, Vec2::ONE);
     for mut node in &mut marker {
         node.left = Val::Percent(uv.x * 100.0);
@@ -395,7 +410,7 @@ pub fn update_coverage_panel(
         line.0 = format!(
             "CLOUD SHADOW {}x{} {} Hz
 {:.1} ms  CAM {:.0},{:.0}",
-            coverage.size, coverage.size, coverage.hz, coverage.last_ms, cam.x, cam.y
+            coverage.size, coverage.size, coverage.hz, coverage.last_ms, cam_pack.x, cam_pack.y
         );
     }
 }
