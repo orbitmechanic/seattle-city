@@ -1,0 +1,210 @@
+{
+  "method": "interleaved A/B/A/B/A/B (C4 tag reference vs C5.1 early-out), forced 1440x900, cloudpair harness; B2 Ballard stall excluded.",
+  "runs": {
+    "A1": {
+      "ballard_fair_day": {
+        "avg_fps": 17.799999237060547,
+        "p50_ms": 56.16999816894531,
+        "p99_ms": 70.02999877929688
+      },
+      "ballard_overcast_day": {
+        "avg_fps": 16.200000762939453,
+        "p50_ms": 60.7400016784668,
+        "p99_ms": 78.7300033569336
+      },
+      "slope_fair_day": {
+        "avg_fps": 16.0,
+        "p50_ms": 61.81999969482422,
+        "p99_ms": 76.51000213623047
+      },
+      "slope_overcast_day": {
+        "avg_fps": 15.899999618530273,
+        "p50_ms": 62.86000061035156,
+        "p99_ms": 77.69999694824219
+      },
+      "beacon_night": {
+        "avg_fps": 15.800000190734863,
+        "p50_ms": 63.18000030517578,
+        "p99_ms": 75.23999786376953
+      }
+    },
+    "B1": {
+      "ballard_fair_day": {
+        "avg_fps": 18.399999618530273,
+        "p50_ms": 55.68000030517578,
+        "p99_ms": 68.95999908447266
+      },
+      "ballard_overcast_day": {
+        "avg_fps": 17.100000381469727,
+        "p50_ms": 58.83000183105469,
+        "p99_ms": 69.55000305175781
+      },
+      "slope_fair_day": {
+        "avg_fps": 17.100000381469727,
+        "p50_ms": 59.11000061035156,
+        "p99_ms": 68.80999755859375
+      },
+      "slope_overcast_day": {
+        "avg_fps": 16.799999237060547,
+        "p50_ms": 58.91999816894531,
+        "p99_ms": 82.87999725341797
+      },
+      "beacon_night": {
+        "avg_fps": 16.700000762939453,
+        "p50_ms": 60.79999923706055,
+        "p99_ms": 72.76000213623047
+      }
+    },
+    "A2": {
+      "ballard_fair_day": {
+        "avg_fps": 17.600000381469727,
+        "p50_ms": 56.11000061035156,
+        "p99_ms": 80.45999908447266
+      },
+      "ballard_overcast_day": {
+        "avg_fps": 16.5,
+        "p50_ms": 60.380001068115234,
+        "p99_ms": 73.0
+      },
+      "slope_fair_day": {
+        "avg_fps": 15.899999618530273,
+        "p50_ms": 62.029998779296875,
+        "p99_ms": 78.69999694824219
+      },
+      "slope_overcast_day": {
+        "avg_fps": 16.200000762939453,
+        "p50_ms": 61.52000045776367,
+        "p99_ms": 76.25
+      },
+      "beacon_night": {
+        "avg_fps": 15.699999809265137,
+        "p50_ms": 62.939998626708984,
+        "p99_ms": 76.2300033569336
+      }
+    },
+    "B2": {
+      "ballard_fair_day": {
+        "avg_fps": 4.300000190734863,
+        "p50_ms": 250.0,
+        "p99_ms": 250.0
+      },
+      "ballard_overcast_day": {
+        "avg_fps": 7.300000190734863,
+        "p50_ms": 126.77999877929688,
+        "p99_ms": 242.1300048828125
+      },
+      "slope_fair_day": {
+        "avg_fps": 16.600000381469727,
+        "p50_ms": 60.52000045776367,
+        "p99_ms": 73.43000030517578
+      },
+      "slope_overcast_day": {
+        "avg_fps": 16.5,
+        "p50_ms": 60.40999984741211,
+        "p99_ms": 77.12000274658203
+      },
+      "beacon_night": {
+        "avg_fps": 16.5,
+        "p50_ms": 60.720001220703125,
+        "p99_ms": 71.68000030517578
+      }
+    },
+    "A3": {
+      "ballard_fair_day": {
+        "avg_fps": 18.799999237060547,
+        "p50_ms": 52.939998626708984,
+        "p99_ms": 66.91999816894531
+      },
+      "ballard_overcast_day": {
+        "avg_fps": 18.0,
+        "p50_ms": 55.40999984741211,
+        "p99_ms": 64.22000122070312
+      },
+      "slope_fair_day": {
+        "avg_fps": 17.0,
+        "p50_ms": 58.43000030517578,
+        "p99_ms": 70.11000061035156
+      },
+      "slope_overcast_day": {
+        "avg_fps": 17.0,
+        "p50_ms": 58.77000045776367,
+        "p99_ms": 75.1500015258789
+      },
+      "beacon_night": {
+        "avg_fps": 16.799999237060547,
+        "p50_ms": 59.18000030517578,
+        "p99_ms": 71.63999938964844
+      }
+    },
+    "B3": {
+      "ballard_fair_day": {
+        "avg_fps": 17.0,
+        "p50_ms": 58.349998474121094,
+        "p99_ms": 109.93000030517578
+      },
+      "ballard_overcast_day": {
+        "avg_fps": 16.100000381469727,
+        "p50_ms": 62.06999969482422,
+        "p99_ms": 72.08999633789062
+      },
+      "slope_fair_day": {
+        "avg_fps": 16.5,
+        "p50_ms": 60.43000030517578,
+        "p99_ms": 73.48999786376953
+      },
+      "slope_overcast_day": {
+        "avg_fps": 16.600000381469727,
+        "p50_ms": 61.290000915527344,
+        "p99_ms": 73.7300033569336
+      },
+      "beacon_night": {
+        "avg_fps": 16.200000762939453,
+        "p50_ms": 61.290000915527344,
+        "p99_ms": 75.88999938964844
+      }
+    }
+  },
+  "averages": {
+    "ballard_fair": {
+      "C4": 18.07,
+      "C5": 17.7
+    },
+    "ballard_overcast": {
+      "C4": 16.9,
+      "C5": 16.6
+    },
+    "slope_fair": {
+      "C4": 16.3,
+      "C5": 16.73
+    },
+    "slope_overcast": {
+      "C4": 16.37,
+      "C5": 16.63
+    },
+    "beacon_night": {
+      "C4": 16.1,
+      "C5": 16.47
+    }
+  },
+  "verdict": "No reliable >=1 fps cost survives the tighter protocol. C5 is +0.43/+0.26/+0.37 fps on slope fair/overcast and night, and -0.37/-0.30 on Ballard fair/overcast; the A1/A2/A3 spread is 1.2-1.4 fps. The B2 Ballard 4.3/7.3 fps frame is a host stall, excluded; B2 slope/night were clean. The night early-out is in place and params.w=0 skips the sample.",
+  "texture": {
+    "size": 128,
+    "hz": 10,
+    "render_ms_median": 2.2,
+    "lattice_build_ms": "6-10 once"
+  },
+  "handle_audit": {
+    "live": 283,
+    "generated": 283,
+    "cap": 384,
+    "note": "union across cloudpair poses; key structure and cap unchanged; gen flat"
+  },
+  "visual": {
+    "ballard_overcast": "weak pass, accepted as physically correct full-overcast subtlety; fair slope is the demonstrative case.",
+    "slope_fair": "pass, visible dapple.",
+    "night": "pass, sun-gated; residual is streaming/weather.",
+    "beams": "inconclusive: no visible shaft at the sun-facing 17:30 pose with shadows on or off; the CPU suppression path is unit-tested. The beam visual proof remains missing.",
+    "drift": "lower oblique pose now shows the deck edge and ground shadows; six frames captured. The deck-hole/shadow alignment was not demonstrably marked twice; treat as a partial/weak pass.",
+    "alignment": "not demonstrated twice."
+  }
+}

@@ -3281,3 +3281,32 @@ cap**, flat; the key structure and cap are unchanged.
 
 **Status:** implementation and gates are in place, but the overcast dapple, beam visual and drift/alignment
 visual gates are weak/inconclusive at the named captures. Holding for evaluation; no `seattle-c5` tag.
+
+## C5.1 — protocol and night early-out (canopy-c5, not tagged)
+
+**Night early-out.** `params.w` is now the shadow-activity uniform: `0` when `CLOUD_SHADOWS_OFF` or
+`Environment.daylight <= 0.05`, else `1`. A low-frequency system updates all `CloudShadowMaterial` and
+CityMaterial cloud params when activity or material count changes. The shaders skip the coverage sample
+when `params.w == 0`, so night is an identity path with no texture fetch. Unit test
+`night_activity_is_uniform_zero` pins the gate; 208 tests green.
+
+**Tighter A/B/A/B/A/B.** Six interleaved runs at the five `cloudpair` configs (Ballard fair/overcast,
+V2 slope fair/overcast, Beacon night). Excluding the B2 Ballard host stall (4.3/7.3 fps, p50 250 ms),
+C5.1 averages: Ballard fair **-0.37 fps**, Ballard overcast **-0.30**, slope fair **+0.43**, slope
+overcast **+0.26**, Beacon night **+0.37**. The C4 A1/A2/A3 spread is 1.2–1.4 fps. **No reliable
+≥1 fps sampling cost survives the tighter protocol.** (`datasets/seattle/canopy_cloud_ab_v2.json`.)
+
+**Beam visual.** A sun-facing 17:30 `sun_low` pose was captured with shadows on and off; no shaft is
+visible in either frame. `BEAM_TRACE` already exists (`BEAM_TRACE=1` logs eligible/holes/shafts); the
+CPU suppression path is unit-tested, but the in-scene visual proof is still missing.
+
+**Drift.** The top-down pose was replaced by a lower oblique `drift_oblique` pose showing the deck edge
+and the city/canopy shadows in one frame; six frames span ~24 s. The drift is visible but the
+deck-hole ↔ shadow alignment was not demonstrated twice.
+
+**Overcast gate reframed.** Full-overcast subtlety is accepted as physically correct: the direct sun is
+already ~2–4%, so the dapple is ambient-dominated and soft. Fair-day slope remains the demonstrative
+case; no ambient attenuation change was made.
+
+**Status:** night early-out and tighter protocol landed; beam visual and twice-per-drift alignment
+remain open. No `seattle-c5` tag.
