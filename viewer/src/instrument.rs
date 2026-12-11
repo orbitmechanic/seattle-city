@@ -134,7 +134,6 @@ fn draw_instruments(
     canopy_assets: Option<Res<crate::tree_canopy::TreeCanopyAssets>>,
     debug: Option<Res<crate::tree_debug::DebugView>>,
     coverage: Option<Res<crate::cloud_shadow::CloudCoverage>>,
-    sunbreak: Option<Res<crate::sunbreak::Sunbreak>>,
     camera: Single<&FlyCamera, With<FlyCamera>>,
     mut text: Query<(&mut Text, &mut Visibility), With<InstrumentText>>,
 ) {
@@ -199,19 +198,6 @@ fn draw_instruments(
         body.0.push_str(&format!(
             "\nTREES active {active}  canopy {columns} cols / {tiles} tiles  bake {bake}  debug {view}"
         ));
-        if let Some(sunbreak) = sunbreak.as_ref() {
-            if sunbreak.disabled {
-                body.0.push_str("\nSUNBREAK off (SUNBREAKS_OFF)");
-            } else {
-                body.0.push_str(&format!(
-                    "\nSUNBREAK field {} cells {} active peak {:.2} spawns {}",
-                    sunbreak.field.cells.len(),
-                    sunbreak.field.active(),
-                    sunbreak.field.peak(),
-                    sunbreak.field.spawn_count
-                ));
-            }
-        }
         if let Some(coverage) = coverage.as_ref() {
             body.0.push_str(&format!(
                 "\nCLOUD shadow {} {}x{} {} Hz {:.1} ms",

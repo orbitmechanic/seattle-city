@@ -12,25 +12,6 @@ import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> anchor: vec4<f32>;
 
-// Sunbreak deck voids: x/z = world centre, .z = hole radius, .w = envelope
-// strength (0 = inactive). Mirrors `sunbreak::deck_erosion`; the low deck sets
-// extra.z = 1 so the other layers skip the loop entirely.
-@group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> voids: array<vec4<f32>, 12>;
-
-fn void_erosion(world: vec2<f32>) -> f32 {
-    var erosion = 0.0;
-    for (var i: u32 = 0u; i < 12u; i = i + 1u) {
-        let v = voids[i];
-        if (v.w <= 0.001) {
-            continue;
-        }
-        let x = distance(world, v.xy) / max(v.z, 1.0);
-        let hole = exp(-0.5 * x * x) * clamp(v.w, 0.0, 1.0);
-        erosion = max(erosion, hole);
-    }
-    return clamp(erosion, 0.0, 0.95);
-}
-
 fn hash21(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
 }
@@ -74,16 +55,9 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
 
     let cover = clamp(data.y, 0.0, 1.0);
     let threshold = 0.80 - cover * 0.65;
-    var alpha = smoothstep(threshold, threshold + 0.16, n)
+    let alpha = smoothstep(threshold, threshold + 0.16, n)
         * (0.20 + 0.55 * cover)
         * lit.a;
-
-    // The visible pool must come from a hole in the deck: erode the low-deck
-    // opacity with the active field cells' soft gaussian envelopes. The four
-    // high decks carry zero voids and extra.z = 0, so they skip the loop.
-    if (extra.z > 0.5) {
-        alpha *= 1.0 - void_erosion(world);
-    }
 
     // The deck is a disc; fade its rim so the cloud sheet never shows a hard
     // circular or square border at the horizon.

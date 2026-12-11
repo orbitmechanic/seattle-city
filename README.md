@@ -90,14 +90,8 @@ bottom-left help panels show the active mode and cap.
   switch unset, the Beacon night canopy catches the city glow.
 - `TREES_PROXY_OFF=1` or `TREES_OFF=1` disables the far-canopy proxies.
 - `CLOUD_SHADOWS=1` opts into the dormant projected cloud-shadow machinery. The default is off:
-  the overcast event is the sunbreak (Piece 1), and the cloud-shadow path costs nothing while dormant.
-  `CLOUD_SHADOWS_OFF=1` remains a compatibility override.
-- `SUNBREAKS_OFF=1` kills the field: no spawn, and every active cell fades out over ten real
-  seconds. `SUNBREAK_INTENSITY=<lumens>` tunes one cell at the 800 m cloud-base reference (default
-  1.2e12). `SUNBREAK_CELLS=5..12` pins the field size (otherwise seeded 5-12).
-  Capture/debug only: `SUNBREAK_SEED`, `SUNBREAK_IDLE_MIN`, `SUNBREAK_STAGGER`, `SUNBREAK_ACTIVE_MIN`,
-  `SUNBREAK_ONE_SHOT=1`, `SUNBREAK_FORCE_ACTIVE=1`, `SUNBREAK_TRACE=1`; `CANOPY_GAUNTLET=sunbreak`
-  runs the pinned capture sequence.
+  the cloud-shadow path costs nothing while dormant. `CLOUD_SHADOWS_OFF=1` remains a compatibility
+  override.
 
 ### Destructible neighborhoods (iteration 17)
 

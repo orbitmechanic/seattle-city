@@ -37,7 +37,6 @@ pub mod stationing;
 pub mod storefront;
 pub mod storefronts;
 pub mod street_furniture;
-pub mod sunbreak;
 pub mod traffic;
 pub mod traffic_seattle;
 pub mod tree_canopy;

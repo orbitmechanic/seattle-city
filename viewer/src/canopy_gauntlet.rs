@@ -124,26 +124,10 @@ const SNAP_EDGE_B: Pose = Pose {
     look: [-4300.0, -100.0, -6000.0],
 };
 
-/// Sunbreak field captures: above the low deck, looking down across Ballard
-/// and the ring of cells. The deck top and its holes share the frame with the
-/// pools below.
-const SUNBREAK_WIDE: Pose = Pose {
-    label: "sunbreak_field",
-    x: -3_658.0,
-    z: -6_945.0,
-    eye: 500.0,
-    look: [-4_200.0, -50.0, -6_200.0],
-};
-
-/// High void view: the deck holes are the subject, the pools sit under them.
-const SUNBREAK_VOIDS: Pose = Pose {
-    label: "sunbreak_voids",
-    x: -3_658.0,
-    z: -6_945.0,
-    eye: 900.0,
-    look: [-4_200.0, 0.0, -6_300.0],
-};
-
+/// Above the decks, looking down: the deck pattern is visible, so a seam or
+/// snap pop would be obvious.
+/// Low sun-facing oblique: the shafts land anti-solar and rake toward the
+/// viewer; the deck edge and the city shadows share the frame.
 const SUN_LOW: Pose = Pose {
     label: "sun_low",
     x: -3658.0,
@@ -157,11 +141,9 @@ enum Action {
     Pose(Pose),
     Clock(f64),
     Canopy(bool),
-    SunbreakOff,
     Footprint(bool),
     Fov(f32),
     Weather(WeatherKind),
-    CloudCover(f32),
     Wait(f32),
     WaitStable {
         max: f32,
@@ -210,7 +192,6 @@ enum Mode {
     DeckAnchor,
     CloudPair,
     CloudCaptures,
-    Sunbreak,
 }
 
 impl Mode {
@@ -229,7 +210,6 @@ impl Mode {
             "deckanchor" => Some(Self::DeckAnchor),
             "cloudpair" => Some(Self::CloudPair),
             "cloudcaptures" => Some(Self::CloudCaptures),
-            "sunbreak" => Some(Self::Sunbreak),
             _ => None,
         }
     }
@@ -249,7 +229,6 @@ impl Mode {
             Self::DeckAnchor => "canopy_deck_anchor.json",
             Self::CloudPair => "canopy_cloud_pair.json",
             Self::CloudCaptures => "canopy_cloud_captures.json",
-            Self::Sunbreak => "canopy_sunbreak.json",
         }
     }
 }
@@ -294,7 +273,7 @@ fn gauntlet_setup(mut commands: Commands) {
     };
     let Some(mode) = Mode::parse(&raw) else {
         warn!(
-            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip|deckanchor|cloudpair|cloudcaptures|sunbreak)"
+            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip|deckanchor|cloudpair|cloudcaptures)"
         );
         return;
     };
@@ -820,72 +799,6 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Wait(CAPTURE_WAIT),
             Action::Finish,
         ],
-        Mode::Sunbreak => vec![
-            // C5.4 field protocol. The field is seeded and pinned so every
-            // frame is reproducible:
-            //   SUNBREAK_IDLE_MIN=0 SUNBREAK_CELLS=8 SUNBREAK_STAGGER=10
-            //   SUNBREAK_ACTIVE_MIN=25 SUNBREAK_SEED=12345
-            //   SUNBREAK_ONE_SHOT=1 (no respawn while the first field fades)
-            //   SUNBREAK_INTENSITY=1200000000000 (the default)
-            Action::Canopy(true),
-            Action::Pose(SUNBREAK_WIDE),
-            Action::Clock(12.0 * 60.0),
-            Action::CloudCover(0.65),
-            Action::WaitStable { max: FILL_MAX_SECS },
-            Action::ForceWindow,
-            Action::Wait(0.8),
-            // Staggered fade-in: early cells are half lit, late cells dormant.
-            Action::ClockSweep {
-                from: 12.0 * 60.0,
-                to: 12.0 * 60.0 + 12.0,
-                secs: 2.0,
-                name: "sb_in",
-            },
-            Action::Wait(0.5),
-            Action::Capture("sunbreak_breathing_a.png"),
-            // All cells have started and faded in by +30 min.
-            Action::ClockSweep {
-                from: 12.0 * 60.0 + 12.0,
-                to: 12.0 * 60.0 + 34.0,
-                secs: 3.0,
-                name: "sb_full",
-            },
-            Action::Wait(0.5),
-            Action::Capture("sunbreak_field_wide.png"),
-            Action::Pose(SUNBREAK_VOIDS),
-            Action::Wait(2.0),
-            Action::ForceWindow,
-            Action::Wait(0.6),
-            Action::Capture("sunbreak_voids_above.png"),
-            // Staggered fade-out: the early cells are already gone, the late
-            // cells are still near full (active 25 min, starts 0-10 min).
-            Action::Pose(SUNBREAK_WIDE),
-            Action::ClockSweep {
-                from: 12.0 * 60.0 + 34.0,
-                to: 13.0 * 60.0 + 8.0,
-                secs: 3.0,
-                name: "sb_out",
-            },
-            Action::Wait(0.6),
-            Action::Capture("sunbreak_breathing_b.png"),
-            Action::SunbreakOff,
-            Action::ClockSweep {
-                from: 13.0 * 60.0 + 8.0,
-                to: 13.0 * 60.0 + 50.0,
-                secs: 1.0,
-                name: "sb_off",
-            },
-            Action::Pose(BEACON_NIGHT),
-            Action::Clock(NIGHT_MINUTE),
-            Action::Weather(WeatherKind::Clear),
-            Action::WaitStable { max: FILL_MAX_SECS },
-            Action::Wait(2.0),
-            Action::ForceWindow,
-            Action::Wait(0.6),
-            Action::Capture("sunbreak_night_identity.png"),
-            Action::Wait(CAPTURE_WAIT),
-            Action::Finish,
-        ],
     };
     info!("CANOPY_GAUNTLET: mode {raw}, {} actions", actions.len());
     commands.insert_resource(Gauntlet {
@@ -1017,11 +930,9 @@ fn gauntlet_step(world: &mut World) {
         Action::Pose(_)
         | Action::Clock(_)
         | Action::Canopy(_)
-        | Action::SunbreakOff
         | Action::Footprint(_)
         | Action::Fov(_)
         | Action::Weather(_)
-        | Action::CloudCover(_)
         | Action::Debug(_)
         | Action::ForceWindow => {
             advance(&mut state);
@@ -1248,11 +1159,6 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
                 canopy.user_enabled = on;
             }
         }
-        Action::SunbreakOff => {
-            if let Some(mut sunbreak) = world.get_resource_mut::<crate::sunbreak::Sunbreak>() {
-                sunbreak.disabled = true;
-            }
-        }
         Action::Footprint(on) => {
             if let Some(mut trees) = world.get_resource_mut::<Trees>() {
                 trees.footprint_lod = on;
@@ -1271,16 +1177,6 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
             if let Some(mut weather) = world.get_resource_mut::<Weather>() {
                 weather.auto = false;
                 weather.force(kind);
-            }
-        }
-        Action::CloudCover(cover) => {
-            if let Some(mut weather) = world.get_resource_mut::<Weather>() {
-                weather.auto = false;
-                weather.forced_cover = Some(cover);
-                weather.cloud_cover = cover;
-                weather.precipitation = 0.0;
-                weather.storm = 0.0;
-                weather.target = WeatherKind::Overcast;
             }
         }
         Action::Dash { reset: true, .. } => {
@@ -1430,7 +1326,6 @@ fn finish(world: &mut World, state: &mut Gauntlet) {
             Mode::DeckAnchor => "deckanchor",
             Mode::CloudPair => "cloudpair",
             Mode::CloudCaptures => "cloudcaptures",
-            Mode::Sunbreak => "sunbreak",
         }),
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

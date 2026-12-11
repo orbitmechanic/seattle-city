@@ -277,26 +277,6 @@ pub struct Dem {
     pub heights: Vec<i16>,
 }
 
-impl Geology {
-    /// Water mask at a pack-relative XZ point.
-    pub fn water_at(&self, x: f32, z: f32) -> bool {
-        let col = ((x - self.dem.origin[0]) / self.dem.spacing).floor() as isize;
-        let row = ((z - self.dem.origin[1]) / self.dem.spacing).floor() as isize;
-        if col < 0 || row < 0 || col >= self.dem.cols as isize || row >= self.dem.rows as isize {
-            return true;
-        }
-        self.mask[row as usize * self.dem.cols + col as usize] != 0
-    }
-
-    /// True when the terrain tile covering this pack-relative point is loaded.
-    pub fn terrain_loaded_at(&self, x: f32, z: f32) -> bool {
-        let tile = 32.0 * self.dem.spacing;
-        let tx = ((x - self.dem.origin[0]) / tile).floor() as i32;
-        let tz = ((z - self.dem.origin[1]) / tile).floor() as i32;
-        self.terrain.contains_key(&(tx, tz))
-    }
-}
-
 impl Dem {
     pub fn height(&self, x: f32, z: f32) -> f32 {
         let col = (x - self.origin[0]) / self.spacing - 0.5;
