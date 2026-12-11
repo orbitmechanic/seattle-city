@@ -1,60 +1,47 @@
 {
   "captures": [
-    "sunbreak_spawn_0.png",
-    "sunbreak_spawn_1.png",
-    "sunbreak_spawn_2.png",
-    "sunbreak_ballard.png",
-    "sunbreak_dapple_a.png",
-    "sunbreak_dapple_b.png",
-    "sunbreak_far_pose.png",
-    "sunbreak_fadeout.png",
+    "sunbreak_breathing_a.png",
+    "sunbreak_field_wide.png",
+    "sunbreak_voids_above.png",
+    "sunbreak_breathing_b.png",
     "sunbreak_night_identity.png"
   ],
   "finished": true,
   "mode": "sunbreak",
-  "sb_dormant": {
-    "avg_fps": 14.800000190734863,
-    "from_minute": 786.0,
-    "max_ms": 76.04000091552734,
-    "p50_ms": 68.2300033569336,
-    "p99_ms": 76.04000091552734,
-    "samples": 15,
-    "to_minute": 800.0
+  "sb_full": {
+    "avg_fps": 15.899999618530273,
+    "from_minute": 732.0,
+    "max_ms": 82.56999969482422,
+    "p50_ms": 63.59000015258789,
+    "p99_ms": 82.56999969482422,
+    "samples": 48,
+    "to_minute": 754.0
   },
-  "sb_fade": {
-    "avg_fps": 10.600000381469727,
-    "from_minute": 742.0,
-    "max_ms": 162.19000244140625,
-    "p50_ms": 98.69999694824219,
-    "p99_ms": 162.19000244140625,
-    "samples": 32,
-    "to_minute": 786.0
-  },
-  "sb_sweep_1": {
-    "avg_fps": 15.199999809265137,
+  "sb_in": {
+    "avg_fps": 16.100000381469727,
     "from_minute": 720.0,
-    "max_ms": 76.8499984741211,
-    "p50_ms": 66.7699966430664,
-    "p99_ms": 76.8499984741211,
-    "samples": 31,
-    "to_minute": 726.0
+    "max_ms": 78.36000061035156,
+    "p50_ms": 61.619998931884766,
+    "p99_ms": 78.36000061035156,
+    "samples": 33,
+    "to_minute": 732.0
   },
-  "sb_sweep_2": {
-    "avg_fps": 14.800000190734863,
-    "from_minute": 726.0,
-    "max_ms": 107.4000015258789,
-    "p50_ms": 65.91000366210938,
-    "p99_ms": 107.4000015258789,
-    "samples": 30,
-    "to_minute": 734.0
+  "sb_off": {
+    "avg_fps": 15.600000381469727,
+    "from_minute": 788.0,
+    "max_ms": 73.22000122070312,
+    "p50_ms": 64.44000244140625,
+    "p99_ms": 73.22000122070312,
+    "samples": 16,
+    "to_minute": 830.0
   },
-  "sb_sweep_3": {
-    "avg_fps": 15.100000381469727,
-    "from_minute": 734.0,
-    "max_ms": 75.45999908447266,
-    "p50_ms": 66.47000122070312,
-    "p99_ms": 75.45999908447266,
-    "samples": 23,
-    "to_minute": 742.0
+  "sb_out": {
+    "avg_fps": 15.800000190734863,
+    "from_minute": 754.0,
+    "max_ms": 84.33999633789062,
+    "p50_ms": 64.2300033569336,
+    "p99_ms": 84.33999633789062,
+    "samples": 48,
+    "to_minute": 788.0
   }
 }
