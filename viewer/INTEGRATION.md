@@ -3350,3 +3350,51 @@ C5. Cloud-shadow dapple was judged illegible over the cluttered city. The positi
 in C5.3/C5.4 was reverted; see the closing report.
 
 **Status:** dorm flip only; no `seattle-c5` tag.
+
+## C5 — closing report (canopy-c5, not tagged)
+
+**Outcome.** The projected cloud-shadow work survives as a dormant system. The
+positive-event branch (C5.3 single pool, C5.4 scattered field) was tried and
+reverted after human review; there is no replacement feature. The line is
+closed.
+
+**What survived**
+
+- World-fixed deck anchor `d81e5a1`.
+- Inert coverage system and F4 panel `8db6e96`.
+- Uniform-gated night early-out `203e2f8` (`night_activity_is_uniform_zero`).
+- Dorm flip `6dfd2b3`: cloud shadows are OFF unless `CLOUD_SHADOWS=1`;
+  `CLOUD_SHADOWS_OFF=1` remains a compatibility override. The dormant path
+  costs zero: `params.w=0` skips the coverage sample and the coverage updater
+  does not run. Consumers remain wired but inert.
+- The four C5/C5.1/C5.2 evidence sets and the C5.2 alignment/beam notes remain
+  in the history as evidence; the C5 cloud-shadow gates are still not a tagged
+  release.
+
+**What was reverted**
+
+- `src/sunbreak.rs` (single C5.3 model and C5.4 field), the plugin
+  registration, module export and HUD row.
+- The deck-void uniform in `CloudMaterial` and the `clouds.wesl` erosion
+  loop.
+- The sunbreak gauntlet mode, poses, `CloudCover`/`SunbreakOff` actions and
+  capture sequence.
+- The C5.3/C5.4 capture sets and `canopy_sunbreak*.json` datasets.
+- The sunbreak README env flags and both sunbreak report sections.
+- Removal commit: `9c74ac8 revert: remove the sunbreak arc (C5.3/C5.4)` (single commit; code tree matches the pre-sunbreak
+  state plus the doc wording below).
+
+**Why.** Human review: the event reads as roving circular spotlights, not
+weather. A field of cells did not fix that; the geometry and the deck
+correspondence were not convincing. No further sunbreak or replacement work is
+planned. The pre-existing `WeatherKind::Sunbreak` short fair-weather window is
+a different, shipped sky state and is untouched.
+
+**Current state.** 209 tests pass (the 11 sunbreak tests are gone with the
+module), `cargo fmt --check` and `clippy -D warnings` clean, the boot log has
+no sunbreak activity, and no `SpotLight` exists in any weather state. The HUD
+has no sunbreak row. Cloud shadows stay off by default and cost nothing while
+dormant.
+
+**Tag.** None. `seattle-c5` is intentionally untagged until the human says what
+C5's tag represents.
