@@ -92,6 +92,11 @@ bottom-left help panels show the active mode and cap.
 - `CLOUD_SHADOWS=1` opts into the dormant projected cloud-shadow machinery. The default is off:
   the overcast event is the sunbreak (Piece 1), and the cloud-shadow path costs nothing while dormant.
   `CLOUD_SHADOWS_OFF=1` remains a compatibility override.
+- `SUNBREAKS_OFF=1` kills the sunbreak: no spawn, and an active pool fades out over ten real seconds.
+  `SUNBREAK_INTENSITY=<lumens>` tunes the pool at the 800 m cloud-base reference (default 5e11).
+  Capture/debug only: `SUNBREAK_SEED`, `SUNBREAK_TARGET=x,z` (pack coordinates), `SUNBREAK_IDLE_MIN`,
+  `SUNBREAK_ACTIVE_MIN`, `SUNBREAK_FORCE_ACTIVE=1`, `SUNBREAK_TRACE=1`; `CANOPY_GAUNTLET=sunbreak`
+  runs the pinned capture sequence.
 
 ### Destructible neighborhoods (iteration 17)
 

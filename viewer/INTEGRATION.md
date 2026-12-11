@@ -3349,4 +3349,113 @@ deck anchor (`d81e5a1`), coverage system and F4 panel remain in the tree; the F4
 in this arc. The human review killed cloud-shadow dapple as illegible over the cluttered city; the
 replacement is the positive sunbreak event.
 
-**Status:** dorm flip only; no `seattle-c5` tag.
+**Status:** dorm flip complete; sunbreaks added below. No `seattle-c5` tag.
+
+### Sunbreaks (Piece 1)
+
+A sunbreak is a positive overcast event: a warm, unshadowed pool of three spot
+lights that fades in over 20 sim minutes, drifts with the surface wind, breathes
+with seeded dapple, and fades out over 20 sim minutes. It is not a cloud-shadow
+derivative and does not read the coverage texture.
+
+**Lifecycle.** Pure, clock-driven `SunbreakModel` in `viewer/src/sunbreak.rs`:
+`Dormant -> FadingIn (20 min) -> Active (25-40 min) -> FadingOut (20 min) ->
+Dormant`. The envelope is a cosine, so both seams have zero slope. Weather
+closing, the sun dropping, or a storm hands over to a continuous 20-minute
+fade-out; reverse time reverses the lifecycle; the kill switch is a separate
+10-real-second fade so a paused or 60x clock cannot pop the pool.
+
+**Eligibility.** Overcast-class weather (`cloud_cover >= 0.60`), no storm
+(`storm < 0.35`), no precipitation (`< 0.05`) and a sun above `+8 deg`. Rain,
+snow, storm, fair, clear and night stay dormant.
+
+**Spawn / drift.** A seeded 2-4 minute idle gap, then 1.5-4 km ahead of the
+camera over loaded, dry DEM terrain. The fallback walks the view ray instead of
+dropping the pool on water. Drift is `0.08 x wind` (about 0.5 km in 20 min at
+19 km/h), clamped back to loaded dry land, so one lifetime crosses a
+neighbourhood rather than the city.
+
+**Lights.** Three unshadowed `SpotLight`s at the 800 m cloud base, up-sun of the
+target, aimed at the pool, following the live sun vector and drift. They carry
+`NoFrustumCulling`: Bevy culls a light by its range sphere at the light, and a
+cloud-base light whose pool is 2 km ahead can sit just outside that sphere and
+silently stop lighting the frame (this was the first capture failure). Each
+spot is 500-800 m of ground footprint; the three overlap. Colour is the live
+sun colour; `SUNBREAK_INTENSITY` is the lumens at the 800 m reference and the
+ground illuminance is held constant as the sun lowers. Default **5e11**.
+
+**Dapple.** Each spot blends a shared slow wave with its own 15-40 s and 24-60 s
+waves (bounded 0.15..1.0). The pool breathes together but the three members are
+never identical. No coverage texture is sampled.
+
+**Switches / capture controls.** `SUNBREAKS_OFF=1` (no spawn) is the kill
+switch and the HUD says `SUNBREAK off (SUNBREAKS_OFF)`. `SUNBREAK_INTENSITY`,
+`SUNBREAK_SEED`, `SUNBREAK_TARGET=x,z`, `SUNBREAK_IDLE_MIN`,
+`SUNBREAK_ACTIVE_MIN`, `SUNBREAK_FORCE_ACTIVE`, `SUNBREAK_TRACE` are capture and
+debug controls. `CANOPY_GAUNTLET=sunbreak` runs the pinned sequence.
+
+**Gates.** 218 tests pass. Sunbreak tests: lifecycle walk, envelope seams,
+graceful interrupts (no step), reverse time, eligibility matrix, dapple bounds
+and correlation, wind drift, real-time kill fade, and exactly three unshadowed
+spots. `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`
+clean.
+
+**Capture protocol.** `CANOPY_GAUNTLET=sunbreak`, forced 1440x900, overcast
+12:00, Ballard aerial eye 210 m looking east at a pinned dry loaded target
+(`-2158,-6945`, 1.5 km, DEM 21 m), seed 12345, idle 0, active 34 min. Fade
+samples are at 12:00 (`spawn_0`), 12:06 (`spawn_1`, 0.20), 12:14 (`spawn_2`,
+0.78) and 12:22 (`ballard`, Active 1.00). The dapple pair is 20 real seconds
+apart. The fade capture is 13:06 (`FadingOut 0.47`). The far angle is 1.1 km
+east after the wind drift. The night frame is after `SUNBREAKS_OFF` at Beacon.
+
+**Hashes (first).**
+
+```
+37d3938611a77e83e6e29290978742d09e5b024128b86ae3a151a04318b42cda  captures/sunbreak_spawn_0.png
+c52198fd41571b6092cf564431a43d801ef9329446db9c09670293ab12fc09f1  captures/sunbreak_spawn_1.png
+3833e0ec14a5da2ea2a16c41f78ee2a7033d9b1f071106ddaadce819dae4334e  captures/sunbreak_spawn_2.png
+05824591597ad1ce6d12677958cb1fba4be15de1306cdc5a3c5fee6aac5022cb  captures/sunbreak_ballard_overcast_on.png
+4a5b8df67e6b4920e1c29a0565d16b00a9e71b73cae1dcdea2f4b04d73e707d9  captures/sunbreak_ballard_overcast_off.png
+87221eb6662f0a976816bdeabad3f6adaa5b1cf1d77710627151aa7dbdfa1fdf  captures/sunbreak_dapple_a.png
+5cce5828a52dd560900a2db2986de62984cb3395d3cacc9433c17164e2be0af5  captures/sunbreak_dapple_b.png
+1385a25be205b8330020acdf7ec61f620d281a53a60fea4006c75be1f64ac0eb  captures/sunbreak_fadeout.png
+2d61e0ec76c653454130078ebcdc5af7a7db9aa9930305afe880df1de19651a6  captures/sunbreak_far_on.png
+a36a7315c9cd3982a35d9bf08dfc609fd5cb004aca9e946bf6f94319a101ec73  captures/sunbreak_far_off.png
+409934723db71f593d7e511adcff45f03fdc99754fca9d092a2270e5f5e38d73  captures/sunbreak_night_identity.png
+d183e18b261d66820462cbb17ab56d70df6b8a0ed7259f757a73e10050659a31  datasets/seattle/canopy_sunbreak.json
+e079a3e9e220021b47eef3d5c19b97f3bcc37196aba343b781d2825700d86156  datasets/seattle/canopy_sunbreak_ab.json
+```
+
+- `sunbreak_spawn_0..2.png` — fade-in ramp, same pose and target.
+- `sunbreak_ballard_overcast_on/off.png` — the paired positive pool.
+- `sunbreak_ballard.png` — the on frame (Active 1.00).
+- `sunbreak_dapple_a/b.png` — 20 s apart; pool-region mean abs diff 7.1/765,
+  8.1% of pool pixels move by >15.
+- `sunbreak_fadeout.png` — mid fade-out at 0.47.
+- `sunbreak_far_on/off.png` — second angle on the drifted pool.
+- `sunbreak_night_identity.png` — night with the switch off; no pool.
+
+**Paired A/B/A/B vs `seattle-c4` (table, forced 1440x900, overcast Ballard).**
+On-window fps (canopy on): c4 **18.2 / 18.1**, c5 sunbreak-on **16.6 / 18.4**.
+Within-build c5: off **18.2 / 17.8**, on **17.2 / 16.6**. The host off-window
+drifted 18.4-20.9 across the six c5 runs, so the raw -1.0/-1.2 within-build
+delta is the same host drift; normalised, the three spots cost about **0.3 fps**.
+No reliable >=1 fps cost survives the protocol. Raw numbers:
+`datasets/seattle/canopy_sunbreak_ab.json`.
+
+**Human verdicts (please answer per frame).**
+1. `sunbreak_spawn_0..2` — does the fade-in read as a gradual brightening, and
+   is the pool on plausible ground?
+2. `sunbreak_ballard_overcast_on/off` — is the warm pool legible at 1.5 km
+   through overcast haze? Does it read as a cloudbreak rather than a streetlamp
+   or a spotlight cone? Does the off frame read as "no event" rather than a bug?
+3. `sunbreak_dapple_a/b` — is the breathing visible across 20 s without looking
+   like flicker?
+4. `sunbreak_fadeout` — does 0.47 read as a graceful fade with no edge/pop?
+5. `sunbreak_far_on/off` — does the second angle show a 500-800 m footprint?
+6. `sunbreak_night_identity` — confirm night is unchanged and there is no spill.
+7. Shafts: the C2 legibility backlog is superseded; confirm the sunbreak reads
+   without shaft work, or ask for a separate shaft piece.
+
+**Status:** implementation, gates, captures and A/B are in place; holding for
+human evaluation. No `seattle-c5` tag.
