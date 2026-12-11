@@ -124,24 +124,24 @@ const SNAP_EDGE_B: Pose = Pose {
     look: [-4300.0, -100.0, -6000.0],
 };
 
-/// Sunbreak capture pose: the Ballard aerial eye, looking east across the
-/// neighbourhood so a 1.5 km pool lands dead centre on dry city ground rather
-/// than across water. The play-time target is randomised; the capture pins it.
-const SUNBREAK_POSE: Pose = Pose {
-    label: "sunbreak_ballard",
+/// Sunbreak field captures: above the low deck, looking down across Ballard
+/// and the ring of cells. The deck top and its holes share the frame with the
+/// pools below.
+const SUNBREAK_WIDE: Pose = Pose {
+    label: "sunbreak_field",
     x: -3_658.0,
     z: -6_945.0,
-    eye: 210.0,
-    look: [-2_158.0, 20.0, -6_945.0],
+    eye: 500.0,
+    look: [-4_200.0, -50.0, -6_200.0],
 };
 
-/// Second angle on the same pool from the east, after the wind has carried it.
-const SUNBREAK_FAR: Pose = Pose {
-    label: "sunbreak_far",
-    x: -1_000.0,
-    z: -5_800.0,
-    eye: 380.0,
-    look: [-1_710.0, 40.0, -6_707.0],
+/// High void view: the deck holes are the subject, the pools sit under them.
+const SUNBREAK_VOIDS: Pose = Pose {
+    label: "sunbreak_voids",
+    x: -3_658.0,
+    z: -6_945.0,
+    eye: 900.0,
+    look: [-4_200.0, 0.0, -6_300.0],
 };
 
 const SUN_LOW: Pose = Pose {
@@ -161,6 +161,7 @@ enum Action {
     Footprint(bool),
     Fov(f32),
     Weather(WeatherKind),
+    CloudCover(f32),
     Wait(f32),
     WaitStable {
         max: f32,
@@ -820,68 +821,59 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Finish,
         ],
         Mode::Sunbreak => vec![
-            // Capture protocol: sunbreak pinned to the Ballard aerial pose
-            // looking east, 1.5 km ahead over loaded dry city ground, with the
-            // spawn and active window forced so every frame is reproducible:
-            //   SUNBREAK_IDLE_MIN=0 SUNBREAK_ACTIVE_MIN=34
-            //   SUNBREAK_TARGET=-2158,-6945 SUNBREAK_SEED=12345
-            //   SUNBREAK_INTENSITY=500000000000 (the default)
+            // C5.4 field protocol. The field is seeded and pinned so every
+            // frame is reproducible:
+            //   SUNBREAK_IDLE_MIN=0 SUNBREAK_CELLS=8 SUNBREAK_STAGGER=10
+            //   SUNBREAK_ACTIVE_MIN=25 SUNBREAK_SEED=12345
+            //   SUNBREAK_ONE_SHOT=1 (no respawn while the first field fades)
+            //   SUNBREAK_INTENSITY=1200000000000 (the default)
             Action::Canopy(true),
-            Action::Pose(SUNBREAK_POSE),
+            Action::Pose(SUNBREAK_WIDE),
             Action::Clock(12.0 * 60.0),
-            Action::Weather(WeatherKind::Overcast),
+            Action::CloudCover(0.65),
             Action::WaitStable { max: FILL_MAX_SECS },
             Action::ForceWindow,
             Action::Wait(0.8),
-            Action::Capture("sunbreak_spawn_0.png"),
+            // Staggered fade-in: early cells are half lit, late cells dormant.
             Action::ClockSweep {
                 from: 12.0 * 60.0,
-                to: 12.0 * 60.0 + 6.0,
+                to: 12.0 * 60.0 + 12.0,
                 secs: 2.0,
-                name: "sb_sweep_1",
+                name: "sb_in",
             },
             Action::Wait(0.5),
-            Action::Capture("sunbreak_spawn_1.png"),
+            Action::Capture("sunbreak_breathing_a.png"),
+            // All cells have started and faded in by +30 min.
             Action::ClockSweep {
-                from: 12.0 * 60.0 + 6.0,
-                to: 12.0 * 60.0 + 14.0,
-                secs: 2.0,
-                name: "sb_sweep_2",
+                from: 12.0 * 60.0 + 12.0,
+                to: 12.0 * 60.0 + 34.0,
+                secs: 3.0,
+                name: "sb_full",
             },
             Action::Wait(0.5),
-            Action::Capture("sunbreak_spawn_2.png"),
-            Action::ClockSweep {
-                from: 12.0 * 60.0 + 14.0,
-                to: 12.0 * 60.0 + 22.0,
-                secs: 1.5,
-                name: "sb_sweep_3",
-            },
-            Action::Wait(0.5),
-            Action::Capture("sunbreak_ballard.png"),
-            Action::Wait(20.0),
-            Action::Capture("sunbreak_dapple_a.png"),
-            Action::Wait(20.0),
-            Action::Capture("sunbreak_dapple_b.png"),
-            Action::Pose(SUNBREAK_FAR),
+            Action::Capture("sunbreak_field_wide.png"),
+            Action::Pose(SUNBREAK_VOIDS),
             Action::Wait(2.0),
             Action::ForceWindow,
             Action::Wait(0.6),
-            Action::Capture("sunbreak_far_pose.png"),
-            Action::Pose(SUNBREAK_POSE),
+            Action::Capture("sunbreak_voids_above.png"),
+            // Staggered fade-out: the early cells are already gone, the late
+            // cells are still near full (active 25 min, starts 0-10 min).
+            Action::Pose(SUNBREAK_WIDE),
             Action::ClockSweep {
-                from: 12.0 * 60.0 + 22.0,
-                to: 13.0 * 60.0 + 6.0,
+                from: 12.0 * 60.0 + 34.0,
+                to: 13.0 * 60.0 + 8.0,
                 secs: 3.0,
-                name: "sb_fade",
+                name: "sb_out",
             },
             Action::Wait(0.6),
-            Action::Capture("sunbreak_fadeout.png"),
+            Action::Capture("sunbreak_breathing_b.png"),
             Action::SunbreakOff,
             Action::ClockSweep {
-                from: 13.0 * 60.0 + 6.0,
-                to: 13.0 * 60.0 + 20.0,
+                from: 13.0 * 60.0 + 8.0,
+                to: 13.0 * 60.0 + 50.0,
                 secs: 1.0,
-                name: "sb_dormant",
+                name: "sb_off",
             },
             Action::Pose(BEACON_NIGHT),
             Action::Clock(NIGHT_MINUTE),
@@ -1029,6 +1021,7 @@ fn gauntlet_step(world: &mut World) {
         | Action::Footprint(_)
         | Action::Fov(_)
         | Action::Weather(_)
+        | Action::CloudCover(_)
         | Action::Debug(_)
         | Action::ForceWindow => {
             advance(&mut state);
@@ -1278,6 +1271,16 @@ fn enter(world: &mut World, state: &mut Gauntlet, action: Action, dt: f32) {
             if let Some(mut weather) = world.get_resource_mut::<Weather>() {
                 weather.auto = false;
                 weather.force(kind);
+            }
+        }
+        Action::CloudCover(cover) => {
+            if let Some(mut weather) = world.get_resource_mut::<Weather>() {
+                weather.auto = false;
+                weather.forced_cover = Some(cover);
+                weather.cloud_cover = cover;
+                weather.precipitation = 0.0;
+                weather.storm = 0.0;
+                weather.target = WeatherKind::Overcast;
             }
         }
         Action::Dash { reset: true, .. } => {

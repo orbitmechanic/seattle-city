@@ -204,8 +204,11 @@ fn draw_instruments(
                 body.0.push_str("\nSUNBREAK off (SUNBREAKS_OFF)");
             } else {
                 body.0.push_str(&format!(
-                    "\nSUNBREAK {:?} {:.2} spawns {}",
-                    sunbreak.model.phase, sunbreak.model.intensity, sunbreak.spawn_count
+                    "\nSUNBREAK field {} cells {} active peak {:.2} spawns {}",
+                    sunbreak.field.cells.len(),
+                    sunbreak.field.active(),
+                    sunbreak.field.peak(),
+                    sunbreak.field.spawn_count
                 ));
             }
         }

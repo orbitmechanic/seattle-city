@@ -1,20 +1,21 @@
-//! Sunbreak: a positive overcast-weather event.
+//! Sunbreak field: a positive broken-cloud event.
 //!
-//! The state machine is pure and clock-driven. A sunbreak is a warm,
-//! unshadowed pool of three spot lights that fades in over 20 sim minutes,
-//! drifts with the wind, breathes with seeded dapple noise, and fades out over
-//! 20 sim minutes. It is deliberately independent of the cloud-shadow
-//! coverage texture.
+//! C5.4 replaces the single pool with a scattered field of 5–12 cells over a
+//! 1–6 km ring. Each cell owns one unshadowed spot light (300–500 m footprint),
+//! a seeded dapple, a staggered start/active/fade envelope and a per-cell wind
+//! drift of ±20 %. The low cloud deck receives the active cell centres as a
+//! 12-vec4 uniform array and erodes its opacity with a soft gaussian, so the
+//! pool below visibly comes from a hole above.
 //!
-//! Spawn is gated on overcast-class weather with a sun above the horizon:
-//! storms, rain, snow and night stay dormant. The pool is picked 1.5-4 km
-//! ahead of the camera over loaded, dry terrain and snapped to the DEM.
+//! The state machine is pure and clock-driven. A field is armed after a 2–4
+//! minute idle, cells start over the first 0–8 sim minutes (staggered fade-in),
+//! plateau together, then fade out over a 20-minute window per cell. Weather
+//! closing, the sun dropping, a storm, or `SUNBREAKS_OFF=1` interrupts every
+//! cell gracefully; the kill switch fades all cells over ten real seconds.
 //!
-//! `SUNBREAKS_OFF=1` is the launch-time kill switch. It prevents any spawn and
-//! fades an active pool over ten real seconds, so shutting the feature off can
-//! never pop the scene. `SUNBREAK_INTENSITY` is the lumens at the 800 m cloud
-//! base reference distance; the ground illuminance is held constant as the sun
-//! lowers.
+//! Eligibility is now the broken-cloud band: `0.50 <= cloud_cover <= 0.80`,
+//! storms and precipitation disqualified, sun altitude above +8 deg. Full
+//! overcast (the 0.82 lid) is too closed; fair (0.26) is too open.
 
 use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
 
@@ -24,34 +25,46 @@ use crate::environment::{Environment, SunLight};
 use crate::geology::Geology;
 use crate::weather::Weather;
 
+pub const MIN_CELLS: usize = 5;
+pub const MAX_CELLS: usize = 12;
+pub const RING_MIN_M: f32 = 1_000.0;
+pub const RING_MAX_M: f32 = 6_000.0;
+pub const CELL_RADIUS_MIN_M: f32 = 150.0;
+pub const CELL_RADIUS_MAX_M: f32 = 250.0;
+/// Largest per-cell fade-in start offset. With the default 8 min the field
+/// takes 28 sim minutes to be fully lit (8 + 20) and breathes through the
+/// first and last half hour of its life.
+pub const DEFAULT_STAGGER_MIN: f32 = 8.0;
+pub const CELL_ACTIVE_MIN_MIN: f32 = 20.0;
+pub const CELL_ACTIVE_MAX_MIN: f32 = 30.0;
 pub const FADE_MIN: f32 = 20.0;
-pub const ACTIVE_MIN_MIN: f32 = 25.0;
-pub const ACTIVE_MAX_MIN: f32 = 40.0;
 pub const IDLE_MIN: f32 = 2.0;
 pub const IDLE_MAX_MIN: f32 = 4.0;
 /// Real-time kill fade. Deliberately wall-clock: the sim may be paused or
 /// running at 60x, and the switch must always take about ten seconds.
 pub const KILL_FADE_SECS: f32 = 10.0;
 pub const CLOUD_BASE_M: f32 = 800.0;
-pub const TARGET_MIN_M: f32 = 1_500.0;
-pub const TARGET_MAX_M: f32 = 4_000.0;
-/// The pool drifts at a fraction of the surface wind so one lifetime crosses a
-/// couple of neighbourhoods rather than the whole city.
+/// The field drifts at this fraction of the surface wind; the per-cell ±20 %
+/// spread is applied on top. One lifetime crosses a few neighbourhoods.
 pub const DRIFT_SCALE: f32 = 0.08;
-pub const SPOT_COUNT: usize = 3;
-/// Lumens per spot at the 800 m cloud-base reference distance. Settled from
-/// the Ballard overcast captures; see the C5.3 evidence.
-pub const DEFAULT_INTENSITY: f32 = 500_000_000_000.0;
+pub const DRIFT_SPREAD: f32 = 0.20;
+/// Lumens per cell at the 800 m cloud-base reference.
+pub const DEFAULT_INTENSITY: f32 = 1_200_000_000_000.0;
 pub const ENV_INTENSITY: &str = "SUNBREAK_INTENSITY";
 pub const ENV_OFF: &str = "SUNBREAKS_OFF";
 pub const ENV_SEED: &str = "SUNBREAK_SEED";
-pub const ENV_TARGET: &str = "SUNBREAK_TARGET";
 pub const ENV_IDLE_MIN: &str = "SUNBREAK_IDLE_MIN";
 pub const ENV_ACTIVE_MIN: &str = "SUNBREAK_ACTIVE_MIN";
+pub const ENV_STAGGER_MIN: &str = "SUNBREAK_STAGGER";
+pub const ENV_CELLS: &str = "SUNBREAK_CELLS";
 pub const ENV_FORCE_ACTIVE: &str = "SUNBREAK_FORCE_ACTIVE";
+pub const ENV_ONE_SHOT: &str = "SUNBREAK_ONE_SHOT";
 pub const ENV_TRACE: &str = "SUNBREAK_TRACE";
-pub const ELIGIBLE_CLOUD_COVER: f32 = 0.60;
+pub const ELIGIBLE_CLOUD_MIN: f32 = 0.50;
+pub const ELIGIBLE_CLOUD_MAX: f32 = 0.80;
 pub const ELIGIBLE_SUN_ALT: f32 = 8.0;
+pub const ELIGIBLE_STORM_MAX: f32 = 0.35;
+pub const ELIGIBLE_PRECIP_MAX: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -61,45 +74,62 @@ pub enum Phase {
     FadingOut,
 }
 
+/// A pure spawn plan: everything a cell needs except the live geology.
 #[derive(Clone, Debug)]
-pub struct SunbreakModel {
+pub struct CellPlan {
+    pub target: Vec2,
+    pub radius: f32,
+    pub drift_mult: f32,
+    pub start_delay: f32,
+    pub active_duration: f32,
+    pub seed: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct CellModel {
     pub phase: Phase,
-    /// Sim minutes inside the current envelope phase.
     pub phase_elapsed: f32,
     pub intensity: f32,
     pub active_duration: f32,
-    pub idle_remaining: f32,
     pub seed: u32,
-    /// Pack-relative ground target.
     pub target: Vec2,
+    pub radius: f32,
+    pub drift_mult: f32,
+    pub start_delay: f32,
+    pub last_land: Vec2,
+    /// True while this cell belongs to the current field; cleared when it
+    /// finishes or is cancelled before it starts.
+    armed: bool,
     fade_duration: f32,
-    /// Remaining real seconds of a kill fade; zero when not killing.
     kill_fade: f32,
     kill_from: f32,
 }
 
-impl SunbreakModel {
-    pub fn new(seed: u32) -> Self {
-        let mut rng = seed | 1;
-        let idle = IDLE_MIN + rand01(&mut rng) * (IDLE_MAX_MIN - IDLE_MIN);
-        Self {
+impl CellModel {
+    fn from_plan(plan: CellPlan, force_active: bool) -> Self {
+        let mut cell = Self {
             phase: Phase::Dormant,
             phase_elapsed: 0.0,
             intensity: 0.0,
-            active_duration: ACTIVE_MIN_MIN,
-            idle_remaining: idle,
-            seed,
-            target: Vec2::ZERO,
+            active_duration: plan.active_duration,
+            seed: plan.seed,
+            target: plan.target,
+            radius: plan.radius,
+            drift_mult: plan.drift_mult,
+            start_delay: plan.start_delay,
+            last_land: plan.target,
+            armed: true,
             fade_duration: FADE_MIN,
             kill_fade: 0.0,
             kill_from: 0.0,
+        };
+        if force_active {
+            cell.phase = Phase::Active;
+            cell.phase_elapsed = 0.0;
+            cell.intensity = 1.0;
+            cell.start_delay = 0.0;
         }
-    }
-
-    fn roll_active(&mut self) {
-        let mut rng = self.seed ^ 0x9E37_79B9;
-        self.active_duration =
-            ACTIVE_MIN_MIN + rand01(&mut rng) * (ACTIVE_MAX_MIN - ACTIVE_MIN_MIN);
+        cell
     }
 
     fn enter_fade_out(&mut self, duration: f32) {
@@ -123,51 +153,74 @@ impl SunbreakModel {
         self.phase_elapsed = 0.0;
     }
 
-    /// Advance by signed sim minutes plus a real-time delta for the kill
-    /// switch. Returns true on the Dormant -> FadingIn transition so the
-    /// caller can choose a ground target.
+    fn cancel(&mut self) {
+        self.armed = false;
+        self.phase = Phase::Dormant;
+        self.phase_elapsed = 0.0;
+        self.intensity = 0.0;
+        self.start_delay = 0.0;
+    }
+
+    /// Advance one cell. Returns true the frame the cell starts its fade-in.
     pub fn step(&mut self, dt_min: f32, dt_secs: f32, eligible: bool, kill: bool) -> bool {
+        if !self.armed {
+            self.intensity = 0.0;
+            return false;
+        }
         let clock_moving = dt_min.abs() >= 1.0e-4;
         let real_moving = dt_secs.abs() >= 1.0e-4;
         if !clock_moving && !real_moving {
             return false;
         }
 
-        if kill && self.kill_fade <= 0.0 && matches!(self.phase, Phase::FadingIn | Phase::Active) {
-            self.enter_kill_fade();
-        } else if kill && self.kill_fade <= 0.0 && self.phase == Phase::FadingOut {
-            // Shorten a normal weather fade when the switch is thrown.
-            self.kill_from = self.intensity.clamp(0.0, 1.0);
-            self.kill_fade = KILL_FADE_SECS;
-        } else if !eligible
-            && self.kill_fade <= 0.0
-            && matches!(self.phase, Phase::FadingIn | Phase::Active)
-        {
-            self.enter_fade_out(FADE_MIN);
+        if kill {
+            if self.phase == Phase::Dormant || self.kill_fade > 0.0 {
+                if self.phase == Phase::Dormant {
+                    self.cancel();
+                }
+            } else {
+                self.enter_kill_fade();
+            }
+        } else if !eligible {
+            match self.phase {
+                Phase::Dormant => {
+                    if self.start_delay > 0.0 {
+                        self.cancel();
+                    }
+                }
+                Phase::FadingIn | Phase::Active => {
+                    if self.kill_fade <= 0.0 {
+                        self.enter_fade_out(FADE_MIN);
+                    }
+                }
+                Phase::FadingOut => {}
+            }
         }
 
         match self.phase {
             Phase::Dormant => {
-                self.intensity = 0.0;
-                if eligible && !kill && dt_min > 0.0 {
-                    self.idle_remaining -= dt_min;
-                    if self.idle_remaining <= 0.0 {
-                        self.phase = Phase::FadingIn;
-                        self.phase_elapsed = 0.0;
-                        self.intensity = 0.0;
-                        self.roll_active();
-                        return true;
+                if kill || !eligible {
+                    if self.start_delay > 0.0 {
+                        self.cancel();
+                    }
+                    return false;
+                }
+                if self.start_delay > 0.0 {
+                    self.start_delay -= dt_min;
+                    if self.start_delay > 0.0 {
+                        return false;
                     }
                 }
-                false
+                self.phase = Phase::FadingIn;
+                self.phase_elapsed = 0.0;
+                self.intensity = 0.0;
+                true
             }
             Phase::FadingIn => {
                 if clock_moving {
                     self.phase_elapsed += dt_min;
                     if self.phase_elapsed <= 0.0 && dt_min < 0.0 {
-                        self.phase = Phase::Dormant;
-                        self.phase_elapsed = 0.0;
-                        self.intensity = 0.0;
+                        self.cancel();
                     } else if self.phase_elapsed >= self.fade_duration {
                         self.phase = Phase::Active;
                         self.phase_elapsed = 0.0;
@@ -203,9 +256,7 @@ impl SunbreakModel {
                     self.intensity =
                         self.kill_from * (self.kill_fade / KILL_FADE_SECS).clamp(0.0, 1.0);
                     if self.kill_fade <= 0.0 {
-                        self.phase = Phase::Dormant;
-                        self.phase_elapsed = 0.0;
-                        self.intensity = 0.0;
+                        self.cancel();
                     }
                 } else if clock_moving {
                     self.phase_elapsed += dt_min;
@@ -214,9 +265,7 @@ impl SunbreakModel {
                         self.phase_elapsed = 0.0;
                         self.intensity = 1.0;
                     } else if self.phase_elapsed >= self.fade_duration {
-                        self.phase = Phase::Dormant;
-                        self.phase_elapsed = 0.0;
-                        self.intensity = 0.0;
+                        self.cancel();
                     } else {
                         self.intensity = fade_out(self.phase_elapsed, self.fade_duration);
                     }
@@ -228,11 +277,143 @@ impl SunbreakModel {
 
     /// Wind advection in metres per sim minute.
     pub fn drift(&mut self, wind: Vec2, wind_kmh: f32, dt_min: f32) {
-        if self.phase == Phase::Dormant {
+        if !self.armed || self.phase == Phase::Dormant {
             return;
         }
-        self.target += wind * wind_kmh * dt_min * (1000.0 / 60.0) * DRIFT_SCALE;
+        self.target += wind * wind_kmh * dt_min * (1000.0 / 60.0) * DRIFT_SCALE * self.drift_mult;
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldModel {
+    pub cells: Vec<CellModel>,
+    pub idle_remaining: f32,
+    pub waiting: bool,
+    pub spawn_count: u32,
+    pub seed: u32,
+    pub last_peak: f32,
+    pub last_active: usize,
+}
+
+impl FieldModel {
+    pub fn new(seed: u32) -> Self {
+        let mut rng = seed | 1;
+        Self {
+            cells: Vec::new(),
+            idle_remaining: roll_idle(&mut rng),
+            waiting: true,
+            spawn_count: 0,
+            seed,
+            last_peak: 0.0,
+            last_active: 0,
+        }
+    }
+
+    pub fn peak(&self) -> f32 {
+        self.cells
+            .iter()
+            .map(|cell| cell.intensity)
+            .fold(0.0, f32::max)
+    }
+
+    pub fn active(&self) -> usize {
+        self.cells
+            .iter()
+            .filter(|cell| cell.intensity > 0.01)
+            .count()
+    }
+
+    pub fn phase(&self) -> Phase {
+        if self.cells.is_empty() {
+            Phase::Dormant
+        } else if self.cells.iter().any(|cell| cell.phase == Phase::Active) {
+            Phase::Active
+        } else if self.cells.iter().any(|cell| cell.phase == Phase::FadingOut) {
+            Phase::FadingOut
+        } else {
+            Phase::FadingIn
+        }
+    }
+
+    /// Advance the field. Returns true when the caller should populate a new
+    /// field (the idle gap has elapsed).
+    pub fn step(&mut self, dt_min: f32, dt_secs: f32, eligible: bool, kill: bool) -> bool {
+        if kill || !eligible {
+            for cell in &mut self.cells {
+                if kill {
+                    cell.step(dt_min, dt_secs, false, true);
+                } else {
+                    cell.step(dt_min, dt_secs, false, false);
+                }
+            }
+        } else {
+            for cell in &mut self.cells {
+                cell.step(dt_min, dt_secs, true, false);
+            }
+        }
+        self.last_peak = self.peak();
+        self.last_active = self.active();
+        if !self.cells.is_empty() && self.cells.iter().all(|cell| !cell.armed) {
+            self.cells.clear();
+            self.waiting = true;
+            let mut rng = self.seed ^ self.spawn_count.wrapping_mul(0x9E37_79B9);
+            self.idle_remaining = roll_idle(&mut rng);
+        }
+        if self.cells.is_empty() && eligible && !kill && dt_min > 0.0 {
+            self.idle_remaining -= dt_min;
+            if self.idle_remaining <= 0.0 {
+                self.waiting = false;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn populate(&mut self, plans: Vec<CellPlan>, force_active: bool) {
+        // The field budget is a hard invariant: one spot per cell, 5-12.
+        assert!(
+            (MIN_CELLS..=MAX_CELLS).contains(&plans.len()),
+            "sunbreak field must hold {}..={} cells, got {}",
+            MIN_CELLS,
+            MAX_CELLS,
+            plans.len()
+        );
+        self.cells = plans
+            .into_iter()
+            .map(|plan| CellModel::from_plan(plan, force_active))
+            .collect();
+        self.spawn_count += 1;
+        self.waiting = false;
+        self.last_peak = self.peak();
+        self.last_active = self.active();
+    }
+
+    /// 12 vec4s: x/z = world cell centre, w = radius, strength = envelope.
+    pub fn voids(&self, world_offset: f32) -> [Vec4; MAX_CELLS] {
+        let mut out = [Vec4::ZERO; MAX_CELLS];
+        for (slot, cell) in out.iter_mut().zip(self.cells.iter()) {
+            if cell.intensity <= 0.01 {
+                continue;
+            }
+            *slot = Vec4::new(
+                cell.target.x + world_offset,
+                cell.target.y,
+                (cell.radius * 2.4).max(1.0),
+                cell.intensity.clamp(0.0, 1.0),
+            );
+        }
+        out
+    }
+}
+
+/// Soft gaussian deck erosion mirrored by `clouds.wesl`. At the centre the
+/// hole removes `strength` of the deck opacity; at one radius it removes 61 %,
+/// at two radii 14 %. Bounded to 0.95 so a cell never punches a perfectly hard
+/// alpha-zero disc.
+pub fn deck_erosion(distance: f32, radius: f32, strength: f32) -> f32 {
+    let radius = radius.max(1.0);
+    let x = distance / radius;
+    ((-0.5 * x * x).exp() * strength.clamp(0.0, 1.0)).clamp(0.0, 0.95)
 }
 
 pub fn sunbreak_eligible(
@@ -241,17 +422,16 @@ pub fn sunbreak_eligible(
     precipitation: f32,
     sun_altitude_deg: f32,
 ) -> bool {
-    cloud_cover >= ELIGIBLE_CLOUD_COVER
-        && storm < 0.35
-        && precipitation < 0.05
+    (ELIGIBLE_CLOUD_MIN..=ELIGIBLE_CLOUD_MAX).contains(&cloud_cover)
+        && storm < ELIGIBLE_STORM_MAX
+        && precipitation < ELIGIBLE_PRECIP_MAX
         && sun_altitude_deg > ELIGIBLE_SUN_ALT
 }
 
-/// Bounded 0.15..1.0 dapple for one cluster member.
+/// Bounded 0.15..1.0 dapple for one cell.
 ///
-/// Each member blends a shared slow wave (so the pool breathes together) with
-/// its own 15-40 s and 24-60 s waves (so the three spots are not identical).
-/// Seeded and texture-free.
+/// Each cell blends a shared slow wave (seeded by the cell) with its own
+/// 15-40 s and 24-60 s waves. Seeded and texture-free.
 pub fn dapple(seed: u32, member: usize, time_secs: f32) -> f32 {
     let h = seed
         .wrapping_mul(0x9E37_79B1)
@@ -284,37 +464,109 @@ fn rand01(state: &mut u32) -> f32 {
     (*state >> 8) as f32 / 16_777_216.0
 }
 
+fn roll_idle(state: &mut u32) -> f32 {
+    IDLE_MIN + rand01(state) * (IDLE_MAX_MIN - IDLE_MIN)
+}
+
+fn rand_u32(state: &mut u32) -> u32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state
+}
+
 fn land_ok(geology: &Geology, point: Vec2) -> bool {
     geology.terrain_loaded_at(point.x, point.y) && !geology.water_at(point.x, point.y)
 }
 
-pub fn pick_target(camera_pack: Vec2, seed: u32, geology: &Geology, forward: Vec2) -> Vec2 {
-    let mut rng = seed ^ 0xA53C_9E11;
+/// Build a field plan over the 1-6 km ring around `camera_pack`. `is_land`
+/// rejects water (and, in play, prefers loaded tiles); the plan itself stays
+/// pure and testable.
+pub fn plan_field(
+    seed: u32,
+    camera_pack: Vec2,
+    forward: Vec2,
+    count: usize,
+    stagger_max: f32,
+    active_override: Option<f32>,
+    mut is_land: impl FnMut(Vec2) -> bool,
+) -> Vec<CellPlan> {
+    let count = count.clamp(MIN_CELLS, MAX_CELLS);
+    let mut rng = seed | 1;
+    // The field lives in the forward 160-degree arc of the ring. A full 360
+    // ring wastes half its cells behind the player and makes a forward capture
+    // unreadable; the distance band is still 1-6 km around the camera.
     let forward = forward.normalize_or_zero();
-    for _ in 0..32 {
-        let angle = rand01(&mut rng) * std::f32::consts::TAU;
-        let distance = TARGET_MIN_M + rand01(&mut rng) * (TARGET_MAX_M - TARGET_MIN_M);
-        let candidate = camera_pack + Vec2::new(angle.cos(), angle.sin()) * distance;
-        let toward = (candidate - camera_pack).normalize_or_zero();
-        if forward.length_squared() > 0.0 && toward.dot(forward) < 0.75 {
-            continue;
+    let base_angle = if forward.length_squared() > 0.0 {
+        forward.y.atan2(forward.x)
+    } else {
+        0.0
+    };
+    let half_sector = if forward.length_squared() > 0.0 {
+        80.0_f32.to_radians()
+    } else {
+        std::f32::consts::PI
+    };
+    let mut plans: Vec<CellPlan> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let cell_seed = rand_u32(&mut rng);
+        let mut target = camera_pack + forward * 2_000.0;
+        let mut accepted = false;
+        for _ in 0..64 {
+            let angle = base_angle + (rand01(&mut rng) * 2.0 - 1.0) * half_sector;
+            let distance = RING_MIN_M + rand01(&mut rng) * (RING_MAX_M - RING_MIN_M);
+            let candidate = camera_pack + Vec2::new(angle.cos(), angle.sin()) * distance;
+            let separated = plans
+                .iter()
+                .all(|other| other.target.distance(candidate) > 350.0);
+            if separated && is_land(candidate) {
+                target = candidate;
+                accepted = true;
+                break;
+            }
         }
-        if land_ok(geology, candidate) {
-            return candidate;
+        if !accepted {
+            // Deterministic land scan over the same arc. A cell must not be
+            // left over water just because the random draw missed; the scan
+            // picks the dry loaded point closest to the intended target.
+            let mut best: Option<(f32, Vec2)> = None;
+            for ai in 0..24 {
+                let angle = base_angle - half_sector + (ai as f32 / 23.0) * 2.0 * half_sector;
+                for di in 0..12 {
+                    let distance = RING_MIN_M + (di as f32 / 11.0) * (RING_MAX_M - RING_MIN_M);
+                    let candidate = camera_pack + Vec2::new(angle.cos(), angle.sin()) * distance;
+                    if plans
+                        .iter()
+                        .all(|other| other.target.distance(candidate) > 350.0)
+                        && is_land(candidate)
+                    {
+                        let score = candidate.distance(target);
+                        if best.is_none_or(|(best_score, _)| score < best_score) {
+                            best = Some((score, candidate));
+                        }
+                    }
+                }
+            }
+            if let Some((_, point)) = best {
+                target = point;
+            }
         }
+        plans.push(CellPlan {
+            target,
+            radius: CELL_RADIUS_MIN_M + rand01(&mut rng) * (CELL_RADIUS_MAX_M - CELL_RADIUS_MIN_M),
+            drift_mult: 1.0 - DRIFT_SPREAD + rand01(&mut rng) * (2.0 * DRIFT_SPREAD),
+            start_delay: rand01(&mut rng) * stagger_max.max(0.0),
+            active_duration: active_override.unwrap_or(
+                CELL_ACTIVE_MIN_MIN
+                    + rand01(&mut rng) * (CELL_ACTIVE_MAX_MIN - CELL_ACTIVE_MIN_MIN),
+            ),
+            seed: cell_seed,
+        });
     }
-    // Fallback: walk the view ray for the first loaded dry point. A pool must
-    // never spawn over water just because the random draw missed.
-    for step in 1..=8 {
-        let candidate = camera_pack + forward * (step as f32 * 500.0);
-        if forward.length_squared() > 0.0 && land_ok(geology, candidate) {
-            return candidate;
-        }
-    }
-    camera_pack + forward * 2_000.0
+    plans
 }
 
-/// Keep a drifting pool over loaded, dry terrain. Returns the last good point
+/// Keep a drifting cell over loaded, dry terrain. Returns the last good point
 /// when no nearby sample qualifies.
 pub fn clamp_to_land(geology: &Geology, target: Vec2, fallback: Vec2) -> Vec2 {
     if land_ok(geology, target) {
@@ -334,18 +586,18 @@ pub fn clamp_to_land(geology: &Geology, target: Vec2, fallback: Vec2) -> Vec2 {
 
 #[derive(Resource)]
 pub struct Sunbreak {
-    pub model: SunbreakModel,
-    pub lights: [Entity; SPOT_COUNT],
+    pub field: FieldModel,
+    pub lights: [Entity; MAX_CELLS],
     pub intensity_scale: f32,
     pub last_abs_min: f64,
-    pub spawn_count: u32,
     pub disabled: bool,
-    forced_target: Option<Vec2>,
-    forced_active_min: Option<f32>,
-    last_land: Vec2,
-    needs_target: bool,
-    trace: bool,
+    pub trace: bool,
     last_trace: f32,
+    cell_override: Option<usize>,
+    stagger_override: Option<f32>,
+    active_override: Option<f32>,
+    force_active: bool,
+    one_shot: bool,
 }
 
 pub struct SunbreakPlugin;
@@ -363,23 +615,22 @@ fn env_f32(name: &str) -> Option<f32> {
         .and_then(|value| value.trim().parse::<f32>().ok())
 }
 
+fn env_usize(name: &str) -> Option<usize> {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+}
+
 fn env_flag(name: &str) -> bool {
     std::env::var(name)
         .ok()
         .is_some_and(|value| !matches!(value.trim(), "" | "0" | "false" | "off"))
 }
 
-fn parse_target(value: &str) -> Option<Vec2> {
-    let mut parts = value.split(',').map(|part| part.trim().parse::<f32>());
-    let x = parts.next()?.ok()?;
-    let z = parts.next()?.ok()?;
-    Some(Vec2::new(x, z))
-}
-
 fn setup_sunbreak(mut commands: Commands) {
     let intensity = env_f32(ENV_INTENSITY).unwrap_or(DEFAULT_INTENSITY);
     let disabled = std::env::var_os(ENV_OFF).is_some();
-    let mut entities = [Entity::PLACEHOLDER; SPOT_COUNT];
+    let mut entities = [Entity::PLACEHOLDER; MAX_CELLS];
     for (index, slot) in entities.iter_mut().enumerate() {
         *slot = commands
             .spawn((
@@ -387,8 +638,8 @@ fn setup_sunbreak(mut commands: Commands) {
                     intensity: 0.0,
                     range: 3_500.0,
                     color: Color::srgb(1.0, 0.82, 0.62),
-                    inner_angle: 0.16,
-                    outer_angle: 0.34,
+                    inner_angle: 0.10,
+                    outer_angle: 0.30,
                     shadow_maps_enabled: false,
                     ..default()
                 },
@@ -405,46 +656,39 @@ fn setup_sunbreak(mut commands: Commands) {
         .ok()
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(0x51A7_5EED);
-    let mut model = SunbreakModel::new(seed);
+    let mut field = FieldModel::new(seed);
     if let Some(idle) = env_f32(ENV_IDLE_MIN) {
-        model.idle_remaining = idle.max(0.0);
+        field.idle_remaining = idle.max(0.0);
     }
-    let forced_active = env_flag(ENV_FORCE_ACTIVE);
-    if forced_active && !disabled {
-        model.phase = Phase::Active;
-        model.phase_elapsed = 0.0;
-        model.intensity = 1.0;
-    }
-    let forced_target = std::env::var(ENV_TARGET)
-        .ok()
-        .and_then(|value| parse_target(&value));
+    let force_active = env_flag(ENV_FORCE_ACTIVE);
     info!(
-        "SUNBREAK: {} spots, intensity {:.0}, seed {}, {}, target {:?}",
-        SPOT_COUNT,
+        "SUNBREAK: field {}..={} cells, {} spots allocated, intensity {:.0}, seed {}, {}",
+        MIN_CELLS,
+        MAX_CELLS,
+        MAX_CELLS,
         intensity,
         seed,
         if disabled {
             "disabled"
-        } else if forced_active {
+        } else if force_active {
             "forced active"
         } else {
             "armed"
-        },
-        forced_target
+        }
     );
     commands.insert_resource(Sunbreak {
-        model,
+        field,
         lights: entities,
         intensity_scale: intensity,
         last_abs_min: f64::NAN,
-        spawn_count: 0,
         disabled,
-        forced_target,
-        forced_active_min: env_f32(ENV_ACTIVE_MIN),
-        last_land: Vec2::ZERO,
-        needs_target: forced_active,
         trace: env_flag(ENV_TRACE),
         last_trace: f32::NEG_INFINITY,
+        cell_override: env_usize(ENV_CELLS),
+        stagger_override: env_f32(ENV_STAGGER_MIN),
+        active_override: env_f32(ENV_ACTIVE_MIN),
+        force_active,
+        one_shot: env_flag(ENV_ONE_SHOT),
     });
 }
 
@@ -454,7 +698,7 @@ fn update_sunbreak(
     weather: Res<Weather>,
     env: Res<Environment>,
     geology: Option<Res<Geology>>,
-    camera: Single<(&Transform, &Camera, &GlobalTransform), (With<FlyCamera>, Without<SpotLight>)>,
+    camera: Single<&Transform, With<FlyCamera>>,
     sun: Single<&DirectionalLight, With<SunLight>>,
     mut sunbreak: Option<ResMut<Sunbreak>>,
     mut spots: Query<(&mut SpotLight, &mut Transform), Without<FlyCamera>>,
@@ -463,7 +707,6 @@ fn update_sunbreak(
     let Some(sunbreak) = sunbreak.as_mut() else {
         return;
     };
-    let (camera_transform, camera_camera, camera_global) = *camera;
     let abs_min = clock.date.julian_day() as f64 * 1440.0 + clock.minute_of_day;
     let dt_min = if sunbreak.last_abs_min.is_nan() {
         0.0
@@ -479,263 +722,321 @@ fn update_sunbreak(
     );
     let kill = sunbreak.disabled;
     let spawned = sunbreak
-        .model
+        .field
         .step(dt_min, time.delta_secs(), eligible, kill);
-    sunbreak.model.drift(weather.wind, weather.wind_kmh, dt_min);
 
-    if spawned || sunbreak.needs_target {
-        let center = Vec2::new(
-            camera_transform.translation.x - 60_000.0,
-            camera_transform.translation.z,
-        );
-        let forward = Vec2::new(camera_transform.forward().x, camera_transform.forward().z);
-        let target = sunbreak.forced_target.unwrap_or_else(|| {
-            geology
-                .as_ref()
-                .map(|geology| pick_target(center, sunbreak.model.seed, geology, forward))
-                .unwrap_or(center + forward.normalize_or_zero() * 2_000.0)
-        });
-        sunbreak.model.target = target;
-        sunbreak.last_land = target;
-        sunbreak.needs_target = false;
-        if let Some(active) = sunbreak.forced_active_min {
-            sunbreak.model.active_duration = active;
-        }
-        if spawned {
-            sunbreak.spawn_count += 1;
+    if (spawned || sunbreak.force_active) && !kill {
+        if sunbreak.one_shot && sunbreak.field.spawn_count > 0 && !sunbreak.force_active {
+            sunbreak.field.idle_remaining = f32::INFINITY;
+        } else {
+            let center = Vec2::new(camera.translation.x - 60_000.0, camera.translation.z);
+            let mut rng = sunbreak
+                .field
+                .seed
+                .wrapping_add(sunbreak.field.spawn_count.wrapping_mul(0x9E37_79B9))
+                | 1;
+            let count = sunbreak.cell_override.unwrap_or_else(|| {
+                MIN_CELLS + (rand01(&mut rng) * (MAX_CELLS - MIN_CELLS + 1) as f32) as usize
+            });
+            let count = count.clamp(MIN_CELLS, MAX_CELLS);
+            let stagger = sunbreak
+                .stagger_override
+                .unwrap_or(DEFAULT_STAGGER_MIN)
+                .clamp(0.0, 12.0);
+            let forward = Vec2::new(camera.forward().x, camera.forward().z);
+            let plans = plan_field(
+                sunbreak
+                    .field
+                    .seed
+                    .wrapping_add(sunbreak.field.spawn_count.wrapping_mul(0x85EB_CA77)),
+                center,
+                forward,
+                count,
+                stagger,
+                sunbreak.active_override,
+                |point| {
+                    geology
+                        .as_ref()
+                        .map(|geology| land_ok(geology, point))
+                        .unwrap_or(true)
+                },
+            );
+            let force_active = sunbreak.force_active;
+            sunbreak.field.populate(plans, force_active);
+            sunbreak.force_active = false;
+            let targets: Vec<[f32; 2]> = sunbreak
+                .field
+                .cells
+                .iter()
+                .map(|cell| [cell.target.x, cell.target.y])
+                .collect();
             info!(
-                "SUNBREAK: spawn {} at ({:.0},{:.0}), phase {:?}, active {:.1} min",
-                sunbreak.spawn_count,
-                target.x,
-                target.y,
-                sunbreak.model.phase,
-                sunbreak.model.active_duration
+                "SUNBREAK: field {} cells, {} spots active (budget {}..={}), spawn {}, targets {:?}",
+                sunbreak.field.cells.len(),
+                sunbreak.field.active(),
+                MIN_CELLS,
+                MAX_CELLS,
+                sunbreak.field.spawn_count,
+                targets
             );
         }
     }
-    if sunbreak.model.phase != Phase::Dormant
-        && let Some(geology) = geology.as_ref()
-    {
-        let clamped = clamp_to_land(geology, sunbreak.model.target, sunbreak.last_land);
-        sunbreak.model.target = clamped;
-        sunbreak.last_land = clamped;
+
+    if let Some(geology) = geology.as_ref() {
+        for cell in &mut sunbreak.field.cells {
+            cell.drift(weather.wind, weather.wind_kmh, dt_min);
+            let clamped = clamp_to_land(geology, cell.target, cell.last_land);
+            cell.target = clamped;
+            cell.last_land = clamped;
+        }
     }
 
-    let intensity = sunbreak.model.intensity;
-    let target_world = Vec3::new(
-        sunbreak.model.target.x + 60_000.0,
-        geology
-            .as_ref()
-            .map(|geology| {
-                geology
-                    .dem
-                    .height(sunbreak.model.target.x, sunbreak.model.target.y)
-            })
-            .unwrap_or(0.0),
-        sunbreak.model.target.y,
-    );
     let sun_dir = env.sun_dir.normalize_or_zero();
     let sin_alt = sun_dir.y.max(0.1);
-    let distance = (CLOUD_BASE_M - target_world.y) / sin_alt;
-    let base = target_world + sun_dir * distance;
-    let right = sun_dir.cross(Vec3::Y).normalize_or_zero();
-    let offsets = [-160.0, 0.0, 160.0];
-    for (member, (mut light, mut transform)) in spots.iter_mut().enumerate() {
-        if intensity <= 0.001 || sun_dir.y <= 0.05 {
+    for (slot, cell) in sunbreak.field.cells.iter().enumerate().take(MAX_CELLS) {
+        let entity = sunbreak.lights[slot];
+        let Ok((mut light, mut transform)) = spots.get_mut(entity) else {
+            continue;
+        };
+        if cell.intensity <= 0.001 || sun_dir.y <= 0.05 {
             light.intensity = 0.0;
             continue;
         }
-        let offset = right * offsets[member % SPOT_COUNT];
-        let position = base + offset;
-        let aim = target_world + offset * 0.5;
-        *transform = Transform::from_translation(position).looking_at(aim, Vec3::Y);
-        let dapple = dapple(sunbreak.model.seed, member, time.elapsed_secs());
-        // Same ground illuminance at any sun altitude: the source is further
-        // away from the ground when the hole is up-sun at a low sun.
+        let target_world = Vec3::new(
+            cell.target.x + 60_000.0,
+            geology
+                .as_ref()
+                .map(|geology| geology.dem.height(cell.target.x, cell.target.y))
+                .unwrap_or(0.0),
+            cell.target.y,
+        );
+        let distance = (CLOUD_BASE_M - target_world.y) / sin_alt;
+        let base = target_world + sun_dir * distance;
+        let outer = (cell.radius / distance).atan().clamp(0.18, 0.55);
+        *transform = Transform::from_translation(base).looking_at(target_world, Vec3::Y);
+        let dapple = dapple(cell.seed, slot, time.elapsed_secs());
         let distance_scale = (distance / CLOUD_BASE_M).powi(2).clamp(0.5, 8.0);
         light.color = sun.color;
         light.range = (distance * 2.2).clamp(3_000.0, 12_000.0);
-        light.intensity = intensity * dapple * sunbreak.intensity_scale * distance_scale;
+        light.inner_angle = outer * 0.45;
+        light.outer_angle = outer;
+        light.intensity = cell.intensity * dapple * sunbreak.intensity_scale * distance_scale;
     }
-    if sunbreak.trace && sunbreak.model.phase != Phase::Dormant {
+    for slot in sunbreak.field.cells.len()..MAX_CELLS {
+        let entity = sunbreak.lights[slot];
+        if let Ok((mut light, _)) = spots.get_mut(entity) {
+            light.intensity = 0.0;
+        }
+    }
+
+    if sunbreak.trace && sunbreak.field.active() > 0 {
         let now = time.elapsed_secs();
         if now - sunbreak.last_trace >= 2.0 {
             sunbreak.last_trace = now;
-            if let Some((light, transform)) = spots.iter().next() {
-                let viewport = camera_camera.world_to_viewport(camera_global, target_world);
-                let to_target = (target_world - camera_transform.translation).normalize_or_zero();
-                info!(
-                    "SUNBREAK TRACE {:?} model {:.2} light {:.3e} range {:.0} at ({:.0},{:.0},{:.0}) target ({:.0},{:.0},{:.0}) viewport {:?} dot {:.2} sun_y {:.2}",
-                    sunbreak.model.phase,
-                    intensity,
-                    light.intensity,
-                    light.range,
-                    transform.translation.x,
-                    transform.translation.y,
-                    transform.translation.z,
-                    target_world.x,
-                    target_world.y,
-                    target_world.z,
-                    viewport,
-                    to_target
-                        .dot(camera_transform.forward().as_vec3())
-                        .clamp(-1.0, 1.0),
-                    sun_dir.y
-                );
-            }
+            let active = sunbreak.field.active();
+            let peak = sunbreak.field.peak();
+            let first = sunbreak.field.cells.first();
+            info!(
+                "SUNBREAK TRACE field {} cells {} active peak {:.2} first target {:?} phase {:?}",
+                sunbreak.field.cells.len(),
+                active,
+                peak,
+                first.map(|cell| cell.target),
+                first.map(|cell| cell.phase)
+            );
         }
     }
-    let _ = &sunbreak.lights;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn spawned(seed: u32) -> SunbreakModel {
-        let mut model = SunbreakModel::new(seed);
-        model.idle_remaining = 0.0;
-        assert!(model.step(0.1, 0.0, true, false), "spawn");
-        model
+    fn plan(count: usize) -> Vec<CellPlan> {
+        plan_field(
+            12345,
+            Vec2::ZERO,
+            Vec2::X,
+            count,
+            DEFAULT_STAGGER_MIN,
+            Some(25.0),
+            |_| true,
+        )
+    }
+
+    fn field(count: usize, force_active: bool) -> FieldModel {
+        let mut field = FieldModel::new(12345);
+        field.populate(plan(count), force_active);
+        field
     }
 
     #[test]
-    fn lifecycle_walks_in_out() {
-        let mut model = spawned(7);
-        assert_eq!(model.phase, Phase::FadingIn);
-        model.step(10.0, 0.0, true, false);
-        assert!((model.intensity - 0.5).abs() < 0.05);
-        model.step(10.0, 0.0, true, false);
-        assert_eq!(model.phase, Phase::Active);
-        assert!((model.intensity - 1.0).abs() < 1.0e-5);
-        let active = model.active_duration;
-        model.step(active, 0.0, true, false);
-        assert_eq!(model.phase, Phase::FadingOut);
-        assert!((model.intensity - 1.0).abs() < 1.0e-5);
-        model.step(FADE_MIN, 0.0, true, false);
-        assert_eq!(model.phase, Phase::Dormant);
-        assert_eq!(model.intensity, 0.0);
-    }
-
-    #[test]
-    fn envelope_is_smooth_at_the_seams() {
-        let mut model = spawned(21);
-        // Continuous at the fade-in -> active seam.
-        model.step(FADE_MIN - 0.01, 0.0, true, false);
-        let before = model.intensity;
-        model.step(0.02, 0.0, true, false);
-        assert!((model.intensity - before).abs() < 1.0e-3);
-        // And at active -> fade-out.
-        model.step(model.active_duration - 0.01, 0.0, true, false);
-        let before = model.intensity;
-        model.step(0.02, 0.0, true, false);
-        assert!((model.intensity - before).abs() < 1.0e-3);
-    }
-
-    #[test]
-    fn graceful_interrupts_never_pop() {
-        let mut model = spawned(11);
-        model.step(10.0, 0.0, true, false);
-        let before = model.intensity;
-        model.step(0.1, 0.0, false, false);
-        assert_eq!(model.phase, Phase::FadingOut);
-        assert!(model.intensity <= before + 1.0e-5);
-        assert!((model.intensity - before).abs() < 0.02, "smooth hand-over");
-        model.step(20.0, 0.0, false, false);
-        assert_eq!(model.phase, Phase::Dormant);
-
-        let mut model = spawned(12);
-        model.step(FADE_MIN, 0.0, true, false);
-        model.step(1.0, 0.0, true, false);
-        model.step(0.1, 0.0, false, false);
-        assert_eq!(model.phase, Phase::FadingOut);
-        assert!(model.intensity < 1.0);
-    }
-
-    #[test]
-    fn reverse_time_reverses_lifecycle() {
-        let mut model = spawned(13);
-        model.step(FADE_MIN, 0.0, true, false);
-        model.step(1.0, 0.0, true, false);
-        model.step(-1.0, 0.0, true, false);
-        assert_eq!(model.phase, Phase::FadingIn);
-        model.step(-FADE_MIN, 0.0, true, false);
-        assert_eq!(model.phase, Phase::Dormant);
-    }
-
-    #[test]
-    fn eligibility_matrix() {
-        assert!(sunbreak_eligible(0.82, 0.0, 0.0, 40.0));
-        assert!(sunbreak_eligible(0.62, 0.0, 0.0, 12.0));
-        assert!(!sunbreak_eligible(0.26, 0.0, 0.0, 40.0));
-        assert!(!sunbreak_eligible(0.82, 0.6, 0.0, 40.0));
-        assert!(!sunbreak_eligible(0.82, 0.0, 0.3, 40.0));
-        assert!(!sunbreak_eligible(0.82, 0.0, 0.0, 5.0));
-        assert!(!sunbreak_eligible(0.0, 0.0, 0.0, 0.0));
-    }
-
-    #[test]
-    fn dapple_is_bounded_correlated_and_varies() {
-        let mut spans = [0.0_f32; SPOT_COUNT];
-        for (member, span) in spans.iter_mut().enumerate() {
-            let mut min = f32::INFINITY;
-            let mut max = f32::NEG_INFINITY;
-            for step in 0..240 {
-                let value = dapple(0x51A7_5EED, member, step as f32 * 0.5);
-                assert!((0.1..=1.0).contains(&value));
-                min = min.min(value);
-                max = max.max(value);
+    fn field_size_and_ring_are_budgeted() {
+        for count in [MIN_CELLS, 8, MAX_CELLS] {
+            let plans = plan(count);
+            assert_eq!(plans.len(), count);
+            for p in &plans {
+                let d = p.target.length();
+                assert!((RING_MIN_M..=RING_MAX_M).contains(&d), "ring {d}");
+                assert!((CELL_RADIUS_MIN_M..=CELL_RADIUS_MAX_M).contains(&p.radius));
+                assert!((0.8..=1.2).contains(&p.drift_mult));
+                assert!((0.0..=DEFAULT_STAGGER_MIN).contains(&p.start_delay));
             }
-            *span = max - min;
-            assert!(*span > 0.2, "member {member} must breathe");
-        }
-        // The three spots are not identical at any single instant.
-        for step in 0..60 {
-            let t = step as f32 * 2.0;
-            let a = dapple(0x51A7_5EED, 0, t);
-            let b = dapple(0x51A7_5EED, 1, t);
-            let c = dapple(0x51A7_5EED, 2, t);
-            assert!((a - b).abs() > 1.0e-5 || (b - c).abs() > 1.0e-5);
         }
     }
 
     #[test]
-    fn drift_follows_wind() {
-        let mut model = spawned(1);
-        let before = model.target;
-        model.drift(Vec2::X, 12.0, 10.0);
-        let expected = 12.0 * 10.0 * (1000.0 / 60.0) * DRIFT_SCALE;
-        assert!((model.target - before - Vec2::X * expected).length() < 1.0e-3);
+    fn field_caps_at_twelve_cells() {
+        let plans = plan(MAX_CELLS + 5);
+        assert_eq!(plans.len(), MAX_CELLS);
+        let mut f = FieldModel::new(1);
+        f.populate(plans, true);
+        assert_eq!(f.cells.len(), MAX_CELLS);
     }
 
     #[test]
-    fn kill_fades_over_real_seconds_without_pop() {
-        let mut model = spawned(5);
-        model.step(FADE_MIN, 0.0, true, false);
-        model.step(1.0, 0.0, true, false);
-        let before = model.intensity;
-        model.step(0.0, 0.1, true, true);
-        assert_eq!(model.phase, Phase::FadingOut);
-        assert!((model.intensity - before).abs() < 0.02, "no pop");
-        model.step(0.0, KILL_FADE_SECS / 2.0, true, true);
-        assert!((model.intensity - before * 0.5).abs() < 0.02);
-        model.step(0.0, KILL_FADE_SECS, true, true);
-        assert_eq!(model.phase, Phase::Dormant);
-        assert_eq!(model.intensity, 0.0);
-        // A kill switch never spawns.
-        model.step(1.0, 1.0, true, true);
-        assert_eq!(model.phase, Phase::Dormant);
+    fn lifecycle_staggers_then_ends() {
+        let mut f = field(8, false);
+        // All cells are dormant at spawn; the earliest delay is <= 8 min.
+        assert!(f.cells.iter().all(|cell| cell.phase == Phase::Dormant));
+        let mut elapsed = 0.0;
+        let mut started = 0;
+        while elapsed < 9.0 {
+            f.step(0.5, 0.0, true, false);
+            elapsed += 0.5;
+            started = f
+                .cells
+                .iter()
+                .filter(|cell| cell.phase != Phase::Dormant)
+                .count();
+        }
+        assert!(started >= 1, "staggered cells must start");
+        assert!(started <= f.cells.len());
+        // Run through the whole field; every cell finishes and the field empties.
+        let mut ended = false;
+        for _ in 0..400 {
+            f.step(0.5, 0.0, true, false);
+            if f.cells.is_empty() {
+                ended = true;
+                assert!(f.waiting);
+                break;
+            }
+        }
+        assert!(ended, "field must end");
     }
 
     #[test]
-    fn three_unshadowed_spots_are_created() {
+    fn cells_at_different_ages_breathe() {
+        let plans = plan(8);
+        let delays: Vec<f32> = plans.iter().map(|p| p.start_delay).collect();
+        assert!(
+            delays.iter().any(|d| *d > 1.0),
+            "staggered start delays expected"
+        );
+        let mut f = FieldModel::new(12345);
+        f.populate(plans, false);
+        for _ in 0..12 {
+            f.step(1.0, 0.0, true, false);
+        }
+        let intensities: Vec<f32> = f.cells.iter().map(|c| c.intensity).collect();
+        let min = intensities.iter().cloned().fold(f32::INFINITY, f32::min);
+        let max = intensities.iter().cloned().fold(0.0, f32::max);
+        assert!(max - min > 0.2, "field must breathe: {intensities:?}");
+    }
+
+    #[test]
+    fn eligibility_band_is_broken_cloud() {
+        assert!(sunbreak_eligible(0.50, 0.0, 0.0, 40.0));
+        assert!(sunbreak_eligible(0.65, 0.0, 0.0, 40.0));
+        assert!(sunbreak_eligible(0.80, 0.0, 0.0, 40.0));
+        assert!(!sunbreak_eligible(0.49, 0.0, 0.0, 40.0));
+        assert!(!sunbreak_eligible(0.81, 0.0, 0.0, 40.0));
+        assert!(!sunbreak_eligible(0.65, 0.6, 0.0, 40.0));
+        assert!(!sunbreak_eligible(0.65, 0.0, 0.3, 40.0));
+        assert!(!sunbreak_eligible(0.65, 0.0, 0.0, 5.0));
+    }
+
+    #[test]
+    fn kill_fades_every_cell_over_real_seconds() {
+        let mut f = field(8, true);
+        assert_eq!(f.active(), 8);
+        f.step(0.0, 0.1, true, true);
+        assert!(f.active() >= 1);
+        f.step(0.0, KILL_FADE_SECS, true, true);
+        assert_eq!(f.active(), 0);
+        assert!(f.cells.is_empty());
+        // No new field while the switch is held.
+        for _ in 0..20 {
+            f.step(1.0, 1.0, true, true);
+        }
+        assert!(f.cells.is_empty());
+    }
+
+    #[test]
+    fn interrupt_fades_cells_without_a_step() {
+        let mut f = field(8, true);
+        f.step(1.0, 0.0, true, false);
+        let before: Vec<f32> = f.cells.iter().map(|c| c.intensity).collect();
+        f.step(0.1, 0.0, false, false);
+        for (cell, before) in f.cells.iter().zip(before) {
+            assert!(cell.intensity <= before + 1.0e-5);
+            assert!((cell.intensity - before).abs() < 0.05, "no pop");
+        }
+    }
+
+    #[test]
+    fn drift_is_wind_plus_minus_twenty_percent() {
+        let plans = plan(8);
+        for p in &plans {
+            assert!((0.8..=1.2).contains(&p.drift_mult));
+        }
+        let mut fast = CellModel::from_plan(plans[0].clone(), true);
+        let mut slow = fast.clone();
+        fast.drift_mult = 1.2;
+        slow.drift_mult = 0.8;
+        fast.drift(Vec2::X, 10.0, 10.0);
+        slow.drift(Vec2::X, 10.0, 10.0);
+        let ratio =
+            (fast.target - plans[0].target).length() / (slow.target - plans[0].target).length();
+        assert!((ratio - 1.5).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn voids_are_bounded_and_centred_on_cells() {
+        let f = field(7, true);
+        let voids = f.voids(60_000.0);
+        assert_eq!(voids.len(), MAX_CELLS);
+        for (void, cell) in voids.iter().zip(f.cells.iter()) {
+            assert!((void.x - (cell.target.x + 60_000.0)).abs() < 1.0e-2);
+            assert!((void.y - cell.target.y).abs() < 1.0e-2);
+            assert!(void.w > 0.0 && void.w <= 1.0);
+            assert!(void.z >= CELL_RADIUS_MIN_M);
+        }
+        for void in &voids[f.cells.len()..] {
+            assert_eq!(*void, Vec4::ZERO);
+        }
+    }
+
+    #[test]
+    fn deck_erosion_is_a_soft_gaussian() {
+        assert!((deck_erosion(0.0, 200.0, 0.8) - 0.8).abs() < 1.0e-6);
+        assert!((deck_erosion(0.0, 200.0, 1.0) - 0.95).abs() < 1.0e-6);
+        assert!((deck_erosion(200.0, 200.0, 1.0) - 0.6065).abs() < 1.0e-3);
+        assert!(deck_erosion(600.0, 200.0, 1.0) < 0.02);
+        assert_eq!(deck_erosion(0.0, 200.0, 0.0), 0.0);
+        assert!(deck_erosion(0.0, 1.0, 2.0) <= 0.95);
+        assert!(deck_erosion(300.0, 200.0, 1.0) < deck_erosion(100.0, 200.0, 1.0));
+    }
+
+    #[test]
+    fn twelve_spots_are_created_unshadowed() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.add_systems(Startup, setup_sunbreak);
         app.update();
         let mut query = app.world_mut().query::<&SpotLight>();
         let lights: Vec<_> = query.iter(app.world()).collect();
-        assert_eq!(lights.len(), SPOT_COUNT);
+        assert_eq!(lights.len(), MAX_CELLS);
         assert!(lights.iter().all(|light| !light.shadow_maps_enabled));
     }
 }

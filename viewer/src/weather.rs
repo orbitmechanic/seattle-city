@@ -137,6 +137,8 @@ pub struct Weather {
     pub snow: f32,
     pub wind: Vec2,
     pub wind_kmh: f32,
+    /// Capture/debug pin for the cloud cover; `None` in normal play.
+    pub forced_cover: Option<f32>,
     pub temperature_c: f32,
     /// Lightning brightness, 0..1, decays over a few frames.
     pub flash: f32,
@@ -171,6 +173,7 @@ impl Default for Weather {
             snow: 0.0,
             wind: Vec2::new(28.0_f32.to_radians().cos(), 28.0_f32.to_radians().sin()),
             wind_kmh: 14.0,
+            forced_cover: None,
             temperature_c: seasonal_temperature(Date::new(2026, 6, 21), 12.0 * 60.0),
             flash: 0.0,
             change_timer: 240.0,
@@ -206,6 +209,7 @@ impl Weather {
     /// Snap directly to a front (used by presets and tests).
     pub fn force(&mut self, kind: WeatherKind) {
         self.target = kind;
+        self.forced_cover = None;
         self.cloud_cover = kind.cloud_target();
         self.precipitation = kind.precip_target();
         self.storm = kind.storm_target();
@@ -424,7 +428,10 @@ pub fn update_weather(time: Res<Time>, clock: Res<SimClock>, mut weather: ResMut
         snow_target = 1.0;
     }
 
-    weather.cloud_cover = approach(weather.cloud_cover, target.cloud_target(), dt, 16.0);
+    weather.cloud_cover = match weather.forced_cover {
+        Some(cover) => cover.clamp(0.0, 1.0),
+        None => approach(weather.cloud_cover, target.cloud_target(), dt, 16.0),
+    };
     weather.precipitation = approach(weather.precipitation, precip_target, dt, 11.0);
     weather.storm = approach(weather.storm, target.storm_target(), dt, 22.0);
     weather.snow = approach(weather.snow, snow_target, dt, 14.0);
@@ -502,6 +509,10 @@ pub struct CloudMaterial {
     /// the anchor back after subtracting it.
     #[uniform(5)]
     pub anchor: Vec4,
+    /// Sunbreak deck void: x/z = world centre, w = hole radius, a = envelope
+    /// strength. Zero entries are inactive. Mirrors `sunbreak::deck_erosion`.
+    #[uniform(6)]
+    pub voids: [Vec4; crate::sunbreak::MAX_CELLS],
 }
 
 impl Material for CloudMaterial {
@@ -690,6 +701,7 @@ pub fn setup_weather(
             extra: Vec4::new(0.0, scale, 0.0, 0.0),
             camera: Vec4::ZERO,
             anchor: Vec4::ZERO,
+            voids: [Vec4::ZERO; crate::sunbreak::MAX_CELLS],
         });
         commands.spawn((
             Name::new(name),
@@ -719,6 +731,7 @@ pub fn setup_weather(
         extra: Vec4::new(0.0, 420.0, 0.0, 0.0),
         camera: Vec4::ZERO,
         anchor: Vec4::ZERO,
+        voids: [Vec4::ZERO; crate::sunbreak::MAX_CELLS],
     });
     commands.spawn((
         Name::new("CloudDeckOvercastLow"),
@@ -787,6 +800,7 @@ pub fn update_weather_visuals(
     >,
     mut cloud_materials: ResMut<Assets<CloudMaterial>>,
     mut precip_materials: ResMut<Assets<PrecipMaterial>>,
+    sunbreak: Option<Res<crate::sunbreak::Sunbreak>>,
 ) {
     let cam = camera.translation;
     let seconds = time.elapsed_secs();
@@ -853,7 +867,21 @@ pub fn update_weather_visuals(
             material.lit = Vec4::new(lit.x, lit.y, lit.z, layer_opacity);
             material.camera = Vec4::new(cam.x, cam.y, cam.z, 0.0);
             material.shade = Vec4::new(shade.x, shade.y, shade.z, 1.0);
-            material.extra = Vec4::new(flash, layer.scale, 0.0, 0.0);
+            let voids = if layer.low_deck {
+                sunbreak
+                    .as_ref()
+                    .map(|field| field.field.voids(60_000.0))
+                    .unwrap_or([Vec4::ZERO; crate::sunbreak::MAX_CELLS])
+            } else {
+                [Vec4::ZERO; crate::sunbreak::MAX_CELLS]
+            };
+            material.voids = voids;
+            material.extra = Vec4::new(
+                flash,
+                layer.scale,
+                if layer.low_deck { 1.0 } else { 0.0 },
+                0.0,
+            );
             material.anchor = Vec4::new(anchor.x, anchor.y, 0.0, 0.0);
         }
     }
