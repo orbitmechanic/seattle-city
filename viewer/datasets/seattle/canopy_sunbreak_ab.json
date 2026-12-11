@@ -1,0 +1,200 @@
+{
+ "protocol": "CANOPY_GAUNTLET=table, forced 1440x900, overcast Ballard table, warm clock; on-window compared. c4 binary = seattle-c4 (15a1208). c5 sunbreak forced active at a dry 2 km target.",
+ "order": "A1 c4, B1 c5 sunbreak-on, A2 c4, B2 c5 sunbreak-on; C1 c5 off, D1 c5 on, C2 c5 off, D2 c5 on.",
+ "runs": {
+  "A1": {
+   "off": {
+    "fps": 18.8,
+    "p50_ms": 51.9,
+    "p99_ms": 73.5
+   },
+   "on": {
+    "fps": 18.2,
+    "p50_ms": 55.4,
+    "p99_ms": 70.0
+   },
+   "footprint": {
+    "fps": 18.3,
+    "p50_ms": 55.9,
+    "p99_ms": 69.1
+   },
+   "night": {
+    "fps": 17.2,
+    "p50_ms": 58.5,
+    "p99_ms": 74.2
+   }
+  },
+  "A2": {
+   "off": {
+    "fps": 18.9,
+    "p50_ms": 52.7,
+    "p99_ms": 62.4
+   },
+   "on": {
+    "fps": 18.1,
+    "p50_ms": 55.4,
+    "p99_ms": 66.5
+   },
+   "footprint": {
+    "fps": 18.0,
+    "p50_ms": 55.5,
+    "p99_ms": 64.9
+   },
+   "night": {
+    "fps": 17.1,
+    "p50_ms": 58.3,
+    "p99_ms": 73.7
+   }
+  },
+  "B1": {
+   "off": {
+    "fps": 18.5,
+    "p50_ms": 54.0,
+    "p99_ms": 62.7
+   },
+   "on": {
+    "fps": 16.6,
+    "p50_ms": 60.0,
+    "p99_ms": 82.2
+   },
+   "footprint": {
+    "fps": 16.8,
+    "p50_ms": 59.7,
+    "p99_ms": 72.6
+   },
+   "night": {
+    "fps": 15.7,
+    "p50_ms": 63.7,
+    "p99_ms": 73.6
+   }
+  },
+  "B2": {
+   "off": {
+    "fps": 20.1,
+    "p50_ms": 49.6,
+    "p99_ms": 71.4
+   },
+   "on": {
+    "fps": 18.4,
+    "p50_ms": 55.5,
+    "p99_ms": 70.6
+   },
+   "footprint": {
+    "fps": 18.4,
+    "p50_ms": 55.0,
+    "p99_ms": 73.2
+   },
+   "night": {
+    "fps": 17.1,
+    "p50_ms": 58.9,
+    "p99_ms": 73.8
+   }
+  },
+  "C1": {
+   "off": {
+    "fps": 20.9,
+    "p50_ms": 48.2,
+    "p99_ms": 59.1
+   },
+   "on": {
+    "fps": 18.2,
+    "p50_ms": 54.9,
+    "p99_ms": 78.5
+   },
+   "footprint": {
+    "fps": 18.5,
+    "p50_ms": 55.3,
+    "p99_ms": 77.9
+   },
+   "night": {
+    "fps": 17.2,
+    "p50_ms": 58.8,
+    "p99_ms": 81.5
+   }
+  },
+  "C2": {
+   "off": {
+    "fps": 19.7,
+    "p50_ms": 50.8,
+    "p99_ms": 77.3
+   },
+   "on": {
+    "fps": 17.8,
+    "p50_ms": 56.6,
+    "p99_ms": 73.8
+   },
+   "footprint": {
+    "fps": 17.9,
+    "p50_ms": 56.2,
+    "p99_ms": 77.0
+   },
+   "night": {
+    "fps": 17.1,
+    "p50_ms": 58.5,
+    "p99_ms": 77.3
+   }
+  },
+  "D1": {
+   "off": {
+    "fps": 20.2,
+    "p50_ms": 49.4,
+    "p99_ms": 76.5
+   },
+   "on": {
+    "fps": 17.2,
+    "p50_ms": 58.2,
+    "p99_ms": 80.8
+   },
+   "footprint": {
+    "fps": 18.4,
+    "p50_ms": 54.3,
+    "p99_ms": 70.9
+   },
+   "night": {
+    "fps": 17.1,
+    "p50_ms": 59.2,
+    "p99_ms": 82.7
+   }
+  },
+  "D2": {
+   "off": {
+    "fps": 18.4,
+    "p50_ms": 53.7,
+    "p99_ms": 71.4
+   },
+   "on": {
+    "fps": 16.6,
+    "p50_ms": 60.7,
+    "p99_ms": 70.5
+   },
+   "footprint": {
+    "fps": 15.2,
+    "p50_ms": 65.5,
+    "p99_ms": 99.8
+   },
+   "night": {
+    "fps": 15.7,
+    "p50_ms": 63.3,
+    "p99_ms": 76.8
+   }
+  }
+ },
+ "delta_on_vs_c4": {
+  "B1-A1": -1.6,
+  "B2-A2": 0.3
+ },
+ "delta_on_vs_c5_off": {
+  "D1-C1": -1.0,
+  "D2-C2": -1.2
+ },
+ "host_spread": {
+  "c4_on_min_max": [
+   18.1,
+   18.2
+  ],
+  "c5_off_on_min_max": [
+   17.8,
+   18.2
+  ]
+ }
+}
