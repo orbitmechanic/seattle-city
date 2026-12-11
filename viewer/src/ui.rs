@@ -408,9 +408,19 @@ pub fn update_coverage_panel(
     }
     for mut line in &mut text {
         line.0 = format!(
-            "CLOUD SHADOW {}x{} {} Hz
+            "CLOUD SHADOW {} {}x{} {} Hz
 {:.1} ms  CAM {:.0},{:.0}",
-            coverage.size, coverage.size, coverage.hz, coverage.last_ms, cam_pack.x, cam_pack.y
+            if coverage.enabled {
+                "on"
+            } else {
+                "off (opt-in)"
+            },
+            coverage.size,
+            coverage.size,
+            coverage.hz,
+            coverage.last_ms,
+            cam_pack.x,
+            cam_pack.y
         );
     }
 }

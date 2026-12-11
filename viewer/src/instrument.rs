@@ -201,7 +201,11 @@ fn draw_instruments(
         if let Some(coverage) = coverage.as_ref() {
             body.0.push_str(&format!(
                 "\nCLOUD shadow {} {}x{} {} Hz {:.1} ms",
-                if coverage.enabled { "on" } else { "off" },
+                if coverage.enabled {
+                    "on"
+                } else {
+                    "off (opt-in)"
+                },
                 coverage.size,
                 coverage.size,
                 coverage.hz,

@@ -60,6 +60,6 @@
   "notes": [
     "The field is the low-deck FBM/threshold at scale 420 m, drift (4,-6), wind advection, over a 12 km square centered at (61000,-2000).",
     "The integer hash lattice is cached across updates with an 8-unit margin; a rebuild only happens when the wind offset leaves the margin (many minutes).",
-    "CLOUD_SHADOWS_OFF=1 skips updates; the material extension will return identity in that state."
+    "Cloud shadows are dormant by default; CLOUD_SHADOWS=1 opts in. CLOUD_SHADOWS_OFF=1 remains a compatibility override. The material extension returns identity while off."
   ]
 }

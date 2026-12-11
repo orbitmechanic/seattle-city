@@ -3334,3 +3334,19 @@ suppression path is unit-tested; the missing shaft is C2-era beam legibility. Fi
 accepted as physically correct; fair-day slope remains the demonstrative case. No ambient change.
 
 **Status:** capture-only pass complete, alignment gate still blocking, no `seattle-c5` tag.
+
+
+## C5.3 — cloud shadows dormant by default (canopy-c5, not tagged)
+
+**Dorm flip.** Cloud shadows are OFF unless `CLOUD_SHADOWS=1`. `cloud_shadows_opt_in(None|"0")` is
+false, `"1"`/any other non-zero is true; `CLOUD_SHADOWS_OFF=1` remains a compatibility override. The
+uniform-gated early-out (`203e2f8`, `night_activity_is_uniform_zero`) is kept, so the dormant path
+costs zero: `params.w=0` skips the coverage sample and the coverage updater does not run. The world-fixed
+deck anchor (`d81e5a1`), coverage system and F4 panel remain in the tree; the F4/F3 wording now says
+`off (opt-in)`. Consumers stay wired but inert.
+
+**Superseded.** The C2 sun-shaft legibility backlog is superseded by sunbreaks; no shaft investigation
+in this arc. The human review killed cloud-shadow dapple as illegible over the cluttered city; the
+replacement is the positive sunbreak event.
+
+**Status:** dorm flip only; no `seattle-c5` tag.

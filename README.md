@@ -89,6 +89,9 @@ bottom-left help panels show the active mode and cap.
   night emissive term (the C3-equivalent night).  With both this and the bake
   switch unset, the Beacon night canopy catches the city glow.
 - `TREES_PROXY_OFF=1` or `TREES_OFF=1` disables the far-canopy proxies.
+- `CLOUD_SHADOWS=1` opts into the dormant projected cloud-shadow machinery. The default is off:
+  the overcast event is the sunbreak (Piece 1), and the cloud-shadow path costs nothing while dormant.
+  `CLOUD_SHADOWS_OFF=1` remains a compatibility override.
 
 ### Destructible neighborhoods (iteration 17)
 

@@ -175,7 +175,11 @@ impl FromWorld for CloudCoverage {
     fn from_world(world: &mut World) -> Self {
         let size = env_size();
         let hz = env_hz();
-        let enabled = std::env::var_os("CLOUD_SHADOWS_OFF").is_none();
+        // Opt-in: CLOUD_SHADOWS=1 enables the dormant C5 machinery. The old
+        // CLOUD_SHADOWS_OFF remains a compatibility override.
+        let opt_in = std::env::var("CLOUD_SHADOWS").ok();
+        let enabled = cloud_shadows_opt_in(opt_in.as_deref())
+            && std::env::var_os("CLOUD_SHADOWS_OFF").is_none();
         let mut images = world.resource_mut::<Assets<Image>>();
         let data = vec![0u8; size * size];
         let mut image = Image::new(
@@ -206,7 +210,11 @@ impl FromWorld for CloudCoverage {
             COVERAGE_CENTER.x,
             COVERAGE_CENTER.y,
             hz,
-            if enabled { "on" } else { "off" }
+            if enabled {
+                "on"
+            } else {
+                "off (CLOUD_SHADOWS=1 to enable)"
+            }
         );
         Self {
             image,
@@ -225,6 +233,11 @@ impl FromWorld for CloudCoverage {
             data: Vec::new(),
         }
     }
+}
+
+/// C5 cloud shadows are dormant by default; `CLOUD_SHADOWS=1` opts in.
+pub fn cloud_shadows_opt_in(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value != "0")
 }
 
 /// Night is a uniform-gated identity: params.w=0 so the material shader can
@@ -590,6 +603,14 @@ mod tests {
         let data = sample(12.0, 0.82);
         assert_eq!(data.len(), 32 * 32);
         assert!(data.iter().any(|value| *value > 0));
+    }
+
+    #[test]
+    fn cloud_shadows_default_off() {
+        assert!(!cloud_shadows_opt_in(None));
+        assert!(!cloud_shadows_opt_in(Some("0")));
+        assert!(cloud_shadows_opt_in(Some("1")));
+        assert!(cloud_shadows_opt_in(Some("true")));
     }
 
     #[test]
