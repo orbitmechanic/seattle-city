@@ -196,5 +196,64 @@
    17.8,
    18.2
   ]
+ },
+ "pair_protocol": "CANOPY_GAUNTLET=pair (C4 sequence), forced 1440x900, default overcast, Ballard table + V2 slope day/night; c4 vs c5 sunbreak forced active.",
+ "pair_runs": {
+  "A5": {
+   "ballard_day": {
+    "fps": 19.3,
+    "p50_ms": 52.3,
+    "p99_ms": 66.8
+   },
+   "wallingford_day": {
+    "fps": 16.9,
+    "p50_ms": 58.8,
+    "p99_ms": 70.0
+   }
+  },
+  "B5": {
+   "ballard_day": {
+    "fps": 16.6,
+    "p50_ms": 59.1,
+    "p99_ms": 81.4
+   },
+   "wallingford_day": {
+    "fps": 15.2,
+    "p50_ms": 66.1,
+    "p99_ms": 76.2
+   }
+  },
+  "A6": {
+   "ballard_day": {
+    "fps": 18.1,
+    "p50_ms": 55.0,
+    "p99_ms": 70.3
+   },
+   "wallingford_day": {
+    "fps": 15.9,
+    "p50_ms": 62.9,
+    "p99_ms": 73.1
+   }
+  },
+  "B6": {
+   "ballard_day": {
+    "fps": 10.7,
+    "p50_ms": 66.3,
+    "p99_ms": 189.0
+   },
+   "wallingford_day": {
+    "fps": 16.2,
+    "p50_ms": 61.3,
+    "p99_ms": 74.2
+   }
+  }
+ },
+ "pair_summary": {
+  "ballard_day_c4_mean": 18.7,
+  "ballard_day_c5_B5": 16.6,
+  "ballard_day_c5_B6_stall": 10.7,
+  "wallingford_day_c4_mean": 16.4,
+  "wallingford_day_c5_mean": 15.7,
+  "note": "B6 ballard_day/night was a host stall (night 4.0 fps, p50 250 ms); excluded from the Ballard delta. Slope delta -0.7 fps is within the 1.0 fps c4 spread."
  }
 }

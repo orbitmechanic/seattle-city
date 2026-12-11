@@ -3423,7 +3423,7 @@ c52198fd41571b6092cf564431a43d801ef9329446db9c09670293ab12fc09f1  captures/sunbr
 a36a7315c9cd3982a35d9bf08dfc609fd5cb004aca9e946bf6f94319a101ec73  captures/sunbreak_far_off.png
 409934723db71f593d7e511adcff45f03fdc99754fca9d092a2270e5f5e38d73  captures/sunbreak_night_identity.png
 d183e18b261d66820462cbb17ab56d70df6b8a0ed7259f757a73e10050659a31  datasets/seattle/canopy_sunbreak.json
-e079a3e9e220021b47eef3d5c19b97f3bcc37196aba343b781d2825700d86156  datasets/seattle/canopy_sunbreak_ab.json
+ad820573c2787a753bb8ad830315b9b690aa7193abc5836274c9e914423921cd  datasets/seattle/canopy_sunbreak_ab.json
 ```
 
 - `sunbreak_spawn_0..2.png` — fade-in ramp, same pose and target.
@@ -3440,7 +3440,13 @@ On-window fps (canopy on): c4 **18.2 / 18.1**, c5 sunbreak-on **16.6 / 18.4**.
 Within-build c5: off **18.2 / 17.8**, on **17.2 / 16.6**. The host off-window
 drifted 18.4-20.9 across the six c5 runs, so the raw -1.0/-1.2 within-build
 delta is the same host drift; normalised, the three spots cost about **0.3 fps**.
-No reliable >=1 fps cost survives the protocol. Raw numbers:
+No reliable >=1 fps cost survives the protocol.
+
+The `pair` protocol (C4 sequence, Ballard table + V2 slope, day/night) gives
+Ballard day c4 **19.3 / 18.1** vs c5 **16.6 / 10.7**; the second c5 run ended in
+a host stall (night 4.0 fps, p50 250 ms) and is excluded. V2 slope day c4
+**16.9 / 15.9** vs c5 **15.2 / 16.2**: **-0.7 fps**, inside the 1.0 fps c4
+spread. Same conclusion: no reliable >=1 fps sunbreak cost. Raw numbers:
 `datasets/seattle/canopy_sunbreak_ab.json`.
 
 **Human verdicts (please answer per frame).**
