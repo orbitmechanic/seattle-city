@@ -134,6 +134,7 @@ fn draw_instruments(
     canopy_assets: Option<Res<crate::tree_canopy::TreeCanopyAssets>>,
     debug: Option<Res<crate::tree_debug::DebugView>>,
     coverage: Option<Res<crate::cloud_shadow::CloudCoverage>>,
+    water: Option<Res<crate::water_reflection::WaterReflection>>,
     camera: Single<&FlyCamera, With<FlyCamera>>,
     mut text: Query<(&mut Text, &mut Visibility), With<InstrumentText>>,
 ) {
@@ -198,6 +199,16 @@ fn draw_instruments(
         body.0.push_str(&format!(
             "\nTREES active {active}  canopy {columns} cols / {tiles} tiles  bake {bake}  debug {view}"
         ));
+        if let Some(water) = water.as_ref() {
+            body.0.push_str(&format!(
+                "\nWATER reflect {}",
+                if water.enabled {
+                    "on (planar)".to_string()
+                } else {
+                    format!("off ({})", water.reason)
+                }
+            ));
+        }
         if let Some(coverage) = coverage.as_ref() {
             body.0.push_str(&format!(
                 "\nCLOUD shadow {} {}x{} {} Hz {:.1} ms",

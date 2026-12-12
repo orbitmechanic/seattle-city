@@ -43,5 +43,6 @@ pub mod tree_canopy;
 pub mod tree_debug;
 pub mod trees;
 pub mod ui;
+pub mod water_reflection;
 pub mod weather;
 pub mod webassets;
