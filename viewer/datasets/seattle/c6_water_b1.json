@@ -1,0 +1,55 @@
+{
+  "checkpoint": "C6.B.1",
+  "result": "The planar mirror was accepted visually but failed the perf envelope. The material-only sheen fallback fixed the p99 but cost 2-3 fps average, so it is not shipped. The C5 plain water remains; the water lane is closed at B.1.",
+  "success_gate": "average within ~1 fps of mirror-off and p99 within ~10 ms at the bay and lake, plus a 650 m/s stress pass",
+  "mirror_attempts": [
+    {
+      "shape": "half-res (720x450) every frame, single mirror camera",
+      "bay_on_fps": 13.5, "lake_on_fps": 12.9,
+      "bay_off_fps": 19.6, "lake_off_fps": 19.0,
+      "bay_on_p99_ms": 83.8, "lake_on_p99_ms": 88.5,
+      "bay_off_p99_ms": 77.7, "lake_off_p99_ms": 63.0,
+      "verdict": "average -6.1 fps; reject"
+    },
+    {
+      "shape": "quarter-res (360x225) every 8th frame, far 4 km",
+      "bay_on_fps": 18.1, "lake_on_fps": 17.7,
+      "bay_off_fps": 20.2, "lake_off_fps": 19.7,
+      "bay_on_p99_ms": 101.0, "lake_on_p99_ms": 94.3,
+      "bay_off_p99_ms": 67.0, "lake_off_p99_ms": 65.3,
+      "verdict": "average -2.0; p99 +34/+29; reject"
+    },
+    {
+      "shape": "quarter-res every 4th frame",
+      "bay_on_fps": 16.2, "lake_on_fps": 16.0,
+      "bay_on_p99_ms": 98.4, "lake_on_p99_ms": 104.6,
+      "verdict": "average -3.4; p99 +30; reject"
+    },
+    {
+      "shape": "three horizontal bands, one band per frame",
+      "bay_on_fps": 10.5, "lake_on_fps": 9.4,
+      "bay_on_p50_ms": 94.6, "lake_on_p50_ms": 105.4,
+      "bay_off_fps": 21.0, "lake_off_fps": 19.9,
+      "bay_off_p99_ms": 57.9, "lake_off_p99_ms": 72.0,
+      "verdict": "sub-view overhead made the mirror worse than every-frame; reject"
+    },
+    {
+      "shape": "quarter-res every 8th + water-coverage gate",
+      "verdict": "gate works (overland zero; 5% ray-plane probe), but bay/lake stay active and the mirror frame cost remains; reject as a standalone fix"
+    },
+    {
+      "shape": "far cut 4 km / clear none",
+      "verdict": "no gain (12.6/12.2 and 10.3/9.5, host/band); reject"
+    }
+  ],
+  "sheen_fallback": {
+    "shape": "material-only anisotropic sky/Fresnel sheen, one draw, no second camera",
+    "bay_on_fps": 19.9, "lake_on_fps": 19.1,
+    "bay_off_fps": 23.3, "lake_off_fps": 21.3,
+    "bay_on_p99_ms": 64.7, "lake_on_p99_ms": 63.7,
+    "bay_off_p99_ms": 58.7, "lake_off_p99_ms": 71.3,
+    "verdict": "p99 within 10 ms, but average -3.4/-2.2 fps; fails the average bar"
+  },
+  "fallback": "Keep the C5 plain StandardMaterial water. No water code ships from C6.B.1. The 12 material-only captures are evidence of the tested reduction, not a shipped feature.",
+  "next": "B.2 C5 dorm-cost repair, then C6.C without a water change"
+}

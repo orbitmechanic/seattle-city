@@ -163,3 +163,28 @@ stop the lane. Do not hide the hitch in the average.
 **Decision.** Gate B is implemented and legible at the bay, weak at the lake,
 with a named p99 debt. Hold for human review before C6.C; no C/D/E changes in
 this checkpoint. Raw numbers: `datasets/seattle/c6_water_ab.json`.
+
+## Gate B.1 — mirror tuning result (failed; water lane closed)
+
+The accepted reflection could not be brought into the success envelope.
+
+| Shape | Bay on/off fps | Lake on/off fps | Bay on/off p99 | Lake on/off p99 |
+|---|---:|---:|---:|---:|
+| half-res every frame | 13.5 / 19.6 | 12.9 / 19.0 | 83.8 / 77.7 | 88.5 / 63.0 |
+| quarter every 8 | 18.1 / 20.2 | 17.7 / 19.7 | 101 / 67 | 94 / 65 |
+| quarter every 4 | 16.2 / — | 16.0 / — | 98 / — | 105 / — |
+| three bands | 10.5 / 21.0 | 9.4 / 19.9 | 106 / 58 | 124 / 72 |
+| material-only sheen | 19.9 / 23.3 | 19.1 / 21.3 | 64.7 / 58.7 | 63.7 / 71.3 |
+
+The band split was worse: the sub-view camera carries more overhead than the
+full mirror on this host. The coverage gate works (overland is zero; the 5%
+ray-plane probe is honest), but the bay/lake are exactly where the mirror is
+needed. The material-only sheen fixed the p99 but its full-PBR fill costs
+2-3 fps average, which fails the same framerate protection.
+
+**Decision: the mirror is reverted; the material-only sheen is not shipped; the
+C5 plain water remains.** The water lane is closed at B.1. The 12
+`c6_b1_sheen_*` captures are the tested reduction, not a shipped feature.
+Raw numbers: `datasets/seattle/c6_water_b1.json`. C6.C may proceed without a
+water change only after the human accepts this B.1 result; B.2 (C5 dorm repair)
+is the next checkpoint.

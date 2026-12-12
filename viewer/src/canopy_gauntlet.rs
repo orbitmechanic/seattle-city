@@ -106,25 +106,6 @@ const BALLARD_LOD: Pose = Pose {
     look: [-4300.0, 18.0, -6100.0],
 };
 
-/// C6 bay view: the Ballard bank looking south over the water at the city.
-const BAY_VIEW: Pose = Pose {
-    label: "c6_bay",
-    x: -2_000.0,
-    z: -500.0,
-    eye: 25.0,
-    look: [0.0, 80.0, 0.0],
-};
-
-/// C6 lake view: the Wallingford/Fremont bank looking north-east over Lake
-/// Union at the skyline.
-const LAKE_VIEW: Pose = Pose {
-    label: "c6_lake",
-    x: -500.0,
-    z: -4_500.0,
-    eye: 20.0,
-    look: [0.0, 120.0, -2_500.0],
-};
-
 /// Two adjacent frames either side of the 2 km low-deck snap boundary at
 /// x = -4000, same world look target. The FBM pattern must not jump.
 const SNAP_EDGE_A: Pose = Pose {
@@ -211,7 +192,6 @@ enum Mode {
     DeckAnchor,
     CloudPair,
     CloudCaptures,
-    Water,
 }
 
 impl Mode {
@@ -230,7 +210,6 @@ impl Mode {
             "deckanchor" => Some(Self::DeckAnchor),
             "cloudpair" => Some(Self::CloudPair),
             "cloudcaptures" => Some(Self::CloudCaptures),
-            "water" => Some(Self::Water),
             _ => None,
         }
     }
@@ -250,7 +229,6 @@ impl Mode {
             Self::DeckAnchor => "canopy_deck_anchor.json",
             Self::CloudPair => "canopy_cloud_pair.json",
             Self::CloudCaptures => "canopy_cloud_captures.json",
-            Self::Water => "canopy_water.json",
         }
     }
 }
@@ -295,7 +273,7 @@ fn gauntlet_setup(mut commands: Commands) {
     };
     let Some(mode) = Mode::parse(&raw) else {
         warn!(
-            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip|deckanchor|cloudpair|cloudcaptures|water)"
+            "CANOPY_GAUNTLET: unknown mode '{raw}' (table|dash|captures|debug|pair|lightbake|glowpair|glowcaptures|glowdusk|lodflip|deckanchor|cloudpair|cloudcaptures)"
         );
         return;
     };
@@ -818,50 +796,6 @@ fn gauntlet_setup(mut commands: Commands) {
             Action::Capture("cloudshadows_drift_4.png"),
             Action::Wait(4.0),
             Action::Capture("cloudshadows_drift_5.png"),
-            Action::Wait(CAPTURE_WAIT),
-            Action::Finish,
-        ],
-
-        Mode::Water => vec![
-            Action::Canopy(true),
-            Action::Pose(BAY_VIEW),
-            Action::Clock(12.0 * 60.0),
-            Action::Weather(WeatherKind::Clear),
-            Action::WaitStable { max: FILL_MAX_SECS },
-            Action::ForceWindow,
-            Action::Wait(0.8),
-            Action::Capture("c6_water_bay_day.png"),
-            Action::Measure {
-                name: "bay_day",
-                secs: MEASURE_SECS,
-            },
-            Action::Wait(CAPTURE_WAIT),
-            Action::Clock(DUSK_MINUTE),
-            Action::Wait(2.0),
-            Action::Capture("c6_water_bay_dusk.png"),
-            Action::Wait(CAPTURE_WAIT),
-            Action::Clock(NIGHT_MINUTE),
-            Action::Wait(2.0),
-            Action::Capture("c6_water_bay_night.png"),
-            Action::Wait(CAPTURE_WAIT),
-            Action::Pose(LAKE_VIEW),
-            Action::Clock(12.0 * 60.0),
-            Action::WaitStable { max: FILL_MAX_SECS },
-            Action::ForceWindow,
-            Action::Wait(0.8),
-            Action::Capture("c6_water_lake_day.png"),
-            Action::Measure {
-                name: "lake_day",
-                secs: MEASURE_SECS,
-            },
-            Action::Wait(CAPTURE_WAIT),
-            Action::Clock(DUSK_MINUTE),
-            Action::Wait(2.0),
-            Action::Capture("c6_water_lake_dusk.png"),
-            Action::Wait(CAPTURE_WAIT),
-            Action::Clock(NIGHT_MINUTE),
-            Action::Wait(2.0),
-            Action::Capture("c6_water_lake_night.png"),
             Action::Wait(CAPTURE_WAIT),
             Action::Finish,
         ],
@@ -1392,7 +1326,6 @@ fn finish(world: &mut World, state: &mut Gauntlet) {
             Mode::DeckAnchor => "deckanchor",
             Mode::CloudPair => "cloudpair",
             Mode::CloudCaptures => "cloudcaptures",
-            Mode::Water => "water",
         }),
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
