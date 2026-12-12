@@ -114,3 +114,52 @@ against C4 and must not widen this beyond the historical spread.
 - Multiple water levels: one local reflection plane; far lakes approximate.
 - Water has no ripple normal map; the reflection will read as a smooth mirror
   unless the shader adds a small distortion term.
+
+## Gate B — water reflection first light (implemented, held)
+
+**What shipped.** `water_reflection.rs` + `water_reflection.wesl`. The S2 water
+is hidden and replaced by a layer-1 overlay using an
+`ExtendedMaterial<StandardMaterial, WaterExtension>`; a mirror camera on layer
+0 renders the city/sky into a 1/4-window target (360x225 at 1440x900) from the
+reflected main-camera pose, with the near plane at the local water level
+(0 in the bay, ~5 at Lake Union). The water samples that target in screen space
+with a small ripple offset, mixes by Fresnel, and keeps the StandardMaterial
+fog/tonemap path. The mirror refreshes every 8th frame; far 4,000 m. HUD:
+`WATER reflect on (planar)`.
+
+**Off state.** `WATER_REFLECT_OFF=1` inserts a disabled resource and returns:
+no mirror camera, no target, no overlay, no layer change, no pass. The original
+`StandardMaterial` water is the exact C5 path. The off measures are 20.2 / 19.7
+fps at the bay/lake day poses, with p99 67 / 65 ms.
+
+**Visual verdict (honest).**
+- Bay day (`c6_water_bay_day_on/off`): the skyline is legible in the water as
+  inverted vertical shapes; the city reflection reads as water, not chrome or
+  mud. The water is pale/sky-mirrored; the off frame is the old dark blue.
+  **Pass, with the skyline sitting at the left edge of this pose.**
+- Bay night: the city lights smear into the water; the strongest, most
+  convincing frame. **Pass.**
+- Lake day/night: the shoreline and trees reflect; no skyline is visible and the
+  effect is weaker than the bay. **Weak pass**; the lake pose is a shoreline
+  reflection, not a skyline shot.
+- Dusk: between the two; see the pair.
+
+**Perf (same binary, sequential on/off; 5 s measures).**
+
+| Pose | on fps | off fps | on p99 | off p99 |
+|---|---:|---:|---:|---:|
+| bay day | 18.1 | 20.2 | 101 ms | 67 ms |
+| lake day | 17.7 | 19.7 | 94 ms | 65 ms |
+
+The average delta is **-2.1 / -2.0 fps**, at the top of the historical C4-C5
+spread (1.3-2.2). The p99 adds **+34 / +29 ms** every 8th frame: a periodic
+mirror hitch. The untuned half-res every-frame mirror was `-6.1 fps` at both
+poses (13.5/12.9 vs 19.6/19.0) and was rejected.
+
+**Named debt.** The p99 hitch is real; the mirror is a second scene view. If
+the 30 ms spike is unacceptable, the fallback is material-only (no mirror) or
+stop the lane. Do not hide the hitch in the average.
+
+**Decision.** Gate B is implemented and legible at the bay, weak at the lake,
+with a named p99 debt. Hold for human review before C6.C; no C/D/E changes in
+this checkpoint. Raw numbers: `datasets/seattle/c6_water_ab.json`.

@@ -1,0 +1,30 @@
+{
+  "protocol": "C6.B water reflection. CANOPY_GAUNTLET=water, forced 1440x900, clear day, same binary; on = planar reflection, off = WATER_REFLECT_OFF=1 (exact C5 water path, no mirror camera/target/pass). The bay and lake measures are 5 s each.",
+  "poses": {
+    "bay": "pack (-2000,-500) eye 25, looking at (0,80,0)",
+    "lake": "pack (-500,-4500) eye 20, looking at (0,120,-2500)"
+  },
+  "settings": {
+    "target": "1/4 window (360x225 at 1440x900)",
+    "refresh": "every 8th frame",
+    "mirror_far_m": 4000,
+    "layers": "water overlay on layer 1; main camera 0+1; mirror camera 0",
+    "plane": "local water level under the camera (0 bay, ~5 lake)"
+  },
+  "on": {
+    "bay_day": {"fps": 18.1, "p50_ms": 49.6, "p99_ms": 101.0},
+    "lake_day": {"fps": 17.7, "p50_ms": 53.5, "p99_ms": 94.3}
+  },
+  "off": {
+    "bay_day": {"fps": 20.2, "p50_ms": 49.1, "p99_ms": 67.0},
+    "lake_day": {"fps": 19.7, "p50_ms": 51.0, "p99_ms": 65.3}
+  },
+  "delta_on_minus_off": {
+    "bay_day_fps": -2.1,
+    "lake_day_fps": -2.0,
+    "bay_day_p99_ms": 34.0,
+    "lake_day_p99_ms": 29.0
+  },
+  "named_debt": "The full-rate half-res mirror cost -6.1 fps at both water poses (13.5/12.9 vs 19.6/19.0). The tuned 1/4-res every-8th-frame mirror keeps the average inside the historical C4-C5 spread but adds a periodic ~30 ms p99 hitch. If the human rejects the hitch, fall back to material-only or stop.",
+  "verdict": "Bay day/night: the skyline and city lights reflect and read as water, not chrome or mud. Lake: shoreline/tree reflections read, but no skyline is visible and the effect is weaker. Water is pale/sky-mirrored at day; the off path is the old dark blue."
+}
