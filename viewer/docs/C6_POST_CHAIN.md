@@ -1,0 +1,116 @@
+# C6 post-chain: water reflections, tone softening, night polish
+
+Branch `canopy-c6` off `canopy-c5` @ `f10bd93` (C5 untagged; sunbreak arc
+reverted). Gate A is audit-only: no runtime change.
+
+## Held state (verified before starting)
+
+- `HEAD f10bd93`, branch `canopy-c5`, tags `seattle-c1..c4`, no `seattle-c5`.
+- Working tree clean except the three pre-existing untracked captures and
+  `viewer/captures/x`.
+- `cargo test --release`: 209 passed, 0 failed.
+
+## Pipeline inventory (honest)
+
+- **Forward, not deferred.** `Camera3d::default()` is spawned with no
+  `DefaultOpaqueRendererMethod` switch and no `DeferredPrepass` /
+  `NormalPrepass`. The tree has no G-buffer to march.
+- **Post chain** (`src/main.rs`, camera bundle): `DistanceFog` linear
+  5,500-34,000 m; `Tonemapping::TonyMcMapface`; `Bloom` `NATURAL` with
+  intensity 0.16; Gaussian `DepthOfField` focal 180 m (native, non-capture).
+  DOF is omitted on wasm and for the `capture_mode` env list. **Debt:** the
+  list does not include `CANOPY_GAUNTLET`, so the C6 baseline captures carry
+  the adapted DOF. Not changed in Gate A.
+- **Water** (`src/geology.rs`, "S2 water"): one `Mesh` parsed from
+  `assets/terrain/seattle_water.bin`, 15,556 vertices, y 0-224 m (Elliott Bay
+  at sea level, Lake Union/Washington near 5 m, small higher water in the
+  DEM). `StandardMaterial { base_color: 0.055/0.18/0.26, unlit: true,
+  cull_mode: None }`. One draw, no texture, no reflection, no normal map.
+- Night ambience: `night_ambient.rs` point-fill pool; storefront/window
+  emission in `storefront*.rs` / `facade.rs`.
+
+## Is SSR feasible? No, not as C6
+
+True screen-space reflection needs depth + normals (and ideally roughness)
+per pixel. This tree is forward-only with no normal prepass. Adding a
+depth+normal prepass and a full-screen ray march is a new pipeline with its
+own cost, mismatched against a **flat** water surface. Calling a lesser
+screen-space trick "SSR" would be false; we are not doing that.
+
+## Chosen technique: (b) planar / water-plane reflection
+
+A mirror camera renders the scene from the reflected main-camera pose into a
+half-resolution colour target; a water extension samples that target in screen
+space, mixes it with the existing base colour and a Fresnel/roughness term, and
+keeps the fog/tonemap path. The water plane is the **local water level** under
+the camera (sea level at the bay, ~5 m at Lake Union/Washington); the DEM
+height at a wet camera cell supplies it. The mesh is one surface with several
+levels, so far water bodies on a different level are approximated by the
+local plane. That is an accepted, named limitation.
+
+Layer split: water on `RenderLayers` layer 1; the main camera sees 0+1; the
+mirror camera sees 0 only, so it never renders the water it will shade. The
+mirror camera's near plane sits at the water plane, catching only the
+above-water city/sky.
+
+**Off state:** `WATER_REFLECT_OFF=1` at startup takes the exact current path -
+the same `StandardMaterial` handle and no mirror camera/target/pass. The
+off-state adds no work. HUD/F3 row reports `WATER reflect on|off`. Default is
+on (the feature); the kill switch is the launch-time escape hatch.
+
+**Budget/risk:** the mirror renders the visible city a second time at half
+resolution. If that blows the frame budget at the Gate-B poses, Gate B fails
+honestly and we stop at the gate; no silent quality downgrade without a named
+verdict.
+
+## Baseline evidence (Gate A)
+
+All 1440x900, window verified per shot, current C5 tree:
+
+| Capture | Pose / weather / clock |
+|---|---|
+| `c6_baseline_ballard_day.png` | Ballard aerial, clear, 12:00 |
+| `c6_baseline_beacon_night.png` | Beacon, clear, 22:00 |
+| `c6_baseline_dusk.png` | Seam dusk, 19:15 |
+| `c6_baseline_wallingford_slope.png` | V2/Wallingford slope, fair |
+
+Honest verdict: the water is a flat blue plane with no reflection; the clear
+day is a hard, saturated look; Beacon night highlights are bright but not yet
+measured for clipping (Gate D). These are baselines, not verdicts on C6.
+
+## Baseline paired perf (same session, `CANOPY_GAUNTLET=pair`)
+
+| Measure | C4 A1 | C4 A2 | C5 B1 | C5 B2 | C5-C4 |
+|---|---:|---:|---:|---:|---:|
+| ballard day | 19.0 | 19.0 | 16.7 | 16.9 | **-2.2** |
+| ballard night | 18.0 | 17.9 | 15.9 | 15.8 | **-2.1** |
+| wallingford day | 16.8 | 16.8 | 15.5 | 15.5 | **-1.3** |
+| wallingford night | 16.1 | 16.3 | 14.9 | 14.8 | **-1.35** |
+
+The within-binary spread is 0.0-0.2 fps; the C5-C4 gap is 1.3-2.2 fps and
+consistent at every measure. That gap is the standing baseline, not a C6
+regression: the C5 dormant cloud-shadow material extension is still a real
+cost on this host even with the coverage sample gated off. C6 must be measured
+against C4 and must not widen this beyond the historical spread.
+(`datasets/seattle/c6_baseline.json`.)
+
+## Gate B plan (if this verdict is approved)
+
+1. Add `WaterReflectionPlugin` (native only): mirror camera + half-res target,
+   layer split, off switch, HUD row.
+2. Replace the water material with an `ExtendedMaterial<StandardMaterial, _>`
+   water shader; sample the reflection in screen space, Fresnel/roughness mix,
+   keep fog/tonemap.
+3. Capture bay + lake, day/dusk/night, on/off; verdict on "skyline smear reads
+   as reflection" and tune before advancing.
+4. Paired A/B of the on/off path; if the second scene view blows the budget,
+   write the failure and stop.
+
+## Deferred debt
+
+- Gauntlet frames currently include the adapted DOF (capture-mode list does not
+  name `CANOPY_GAUNTLET`). Fix only with a dedicated gate if the evidence
+  frames need a DOF-free reference.
+- Multiple water levels: one local reflection plane; far lakes approximate.
+- Water has no ripple normal map; the reflection will read as a smooth mirror
+  unless the shader adds a small distortion term.
