@@ -188,3 +188,25 @@ C5 plain water remains.** The water lane is closed at B.1. The 12
 Raw numbers: `datasets/seattle/c6_water_b1.json`. C6.C may proceed without a
 water change only after the human accepts this B.1 result; B.2 (C5 dorm repair)
 is the next checkpoint.
+
+## Gate B.2 — C5 dorm-cost repair (blocked, not claimed)
+
+The C5 closing report's "dormant path costs zero" claim is wrong on this host.
+The baseline A/B measured C5 at -1.3 to -2.2 fps vs C4 at all four poses with
+`CLOUD_SHADOWS` off. The mechanism is the `ExtendedMaterial<StandardMaterial,
+CloudShadowMaterial>` wrapper on the consumers: `params.w=0` skips the coverage
+sample, but the custom fragment pipeline and extension bind group remain.
+
+The repair candidate is a material-level shader early-out:
+`CloudShadowExtension::fragment_shader()` returns `ShaderRef::Default` when
+`CLOUD_SHADOWS` is off, so the consumer pipeline uses the base StandardMaterial
+fragment; `CLOUD_SHADOWS=1` keeps `shaders/cloud_shadow.wesl`. It compiles and
+the 209 tests pass, but it was **not committed**: the same-session A/B at
+18:43-18:52 hit host stalls (A1 ballard_night 8.7 fps / p99 250 ms; B2 all
+5-6 fps / p99 250 ms; A2 wallingford 13.6/13.8 vs A1 17.0/14.7). The numbers
+cannot separate the repair from the host. No C4-exact plain-material rewrite was
+done; no CLOUD_SHADOWS=1 capture was taken.
+
+**Status: blocked.** Re-run the repair A/B on a cool host; then determine
+whether the shader early-out is enough or the plain material path is required.
+`datasets/seattle/c6_dorm_repair.json` records the stalled attempt honestly.

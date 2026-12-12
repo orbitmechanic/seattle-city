@@ -3398,3 +3398,26 @@ dormant.
 
 **Tag.** None. `seattle-c5` is intentionally untagged until the human says what
 C5's tag represents.
+
+## C5 dorm-cost correction (C6.B.2, in progress)
+
+The C5 closing report above says the dormant cloud-shadow path costs nothing.
+That claim was wrong. A same-session paired A/B of `seattle-c4` (15a1208) vs
+the C5 tip (f10bd93) at the four baseline poses measured C5 **1.3-2.2 fps
+lower** with `CLOUD_SHADOWS` off:
+
+| Pose | C4 | C5 | delta |
+|---|---:|---:|---:|
+| Ballard day | 19.0 / 19.0 | 16.7 / 16.9 | -2.2 |
+| Ballard night | 18.0 / 17.9 | 15.9 / 15.8 | -2.1 |
+| Wallingford day | 16.8 / 16.8 | 15.5 / 15.5 | -1.3 |
+| Wallingford night | 16.1 / 16.3 | 14.9 / 14.8 | -1.35 |
+
+The suspect is the `ExtendedMaterial<StandardMaterial, CloudShadowMaterial>`
+wrapper on every consumer: the uniform gate skips the coverage sample, but the
+custom fragment pipeline and extension bind group remain. The repair candidate
+selects the base StandardMaterial fragment at pipeline creation when
+`CLOUD_SHADOWS` is off (`CLOUD_SHADOWS=1` unchanged), but its A/B attempt on
+2026-12-12 was invalidated by host stalls (5-8 fps, p99 250 ms); it is not
+committed and no pass is claimed. The correction will be completed in C6.B.2.
+`datasets/seattle/c6_dorm_repair.json`.
