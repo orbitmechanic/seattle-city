@@ -1,0 +1,164 @@
+{
+  "gate": "C7.A",
+  "species": "douglas_fir",
+  "species_index": 0,
+  "tint": 6,
+  "source_mesh": "LOD0 (3 crossed cards + trunk + horizontal canopy card)",
+  "compare_far": "LOD2 (1 vertical card + horizontal canopy card)",
+  "lighting": {
+    "sun": [
+      0.4466625154018402,
+      0.7444375157356262,
+      0.4962916970252991
+    ],
+    "ambient": 0.45,
+    "sun_strength": 0.65
+  },
+  "ortho_half_extent": 0.55,
+  "runs": {
+    "64@256": {
+      "dirs": 64,
+      "cols": 8,
+      "rows": 8,
+      "tile": 256,
+      "atlas_px": [
+        2048,
+        2048
+      ],
+      "upper_hemisphere_cells": 24,
+      "lower_hemisphere_cells": 40,
+      "bake_seconds": 4.34,
+      "rgba_bytes": 16777216,
+      "bc7_bytes": 4194304,
+      "depth16_bytes": 8388608,
+      "depth_bc4_bytes": 4194304,
+      "rgba_mb": 16.78,
+      "bc7_mb": 4.19,
+      "depth16_mb": 8.39,
+      "files": [
+        "captures/c7_imposter_atlas_64_256.png",
+        "captures/c7_imposter_depth_64_256.png"
+      ]
+    },
+    "128@256": {
+      "dirs": 128,
+      "cols": 16,
+      "rows": 8,
+      "tile": 256,
+      "atlas_px": [
+        4096,
+        2048
+      ],
+      "upper_hemisphere_cells": 64,
+      "lower_hemisphere_cells": 64,
+      "bake_seconds": 8.66,
+      "rgba_bytes": 33554432,
+      "bc7_bytes": 8388608,
+      "depth16_bytes": 16777216,
+      "depth_bc4_bytes": 8388608,
+      "rgba_mb": 33.55,
+      "bc7_mb": 8.39,
+      "depth16_mb": 16.78,
+      "files": [
+        "captures/c7_imposter_atlas_128_256.png",
+        "captures/c7_imposter_depth_128_256.png"
+      ]
+    },
+    "256@256": {
+      "dirs": 256,
+      "cols": 16,
+      "rows": 16,
+      "tile": 256,
+      "atlas_px": [
+        4096,
+        4096
+      ],
+      "upper_hemisphere_cells": 112,
+      "lower_hemisphere_cells": 144,
+      "bake_seconds": 22.56,
+      "rgba_bytes": 67108864,
+      "bc7_bytes": 16777216,
+      "depth16_bytes": 33554432,
+      "depth_bc4_bytes": 16777216,
+      "rgba_mb": 67.11,
+      "bc7_mb": 16.78,
+      "depth16_mb": 33.55,
+      "files": [
+        "captures/c7_imposter_atlas_256_256.png",
+        "captures/c7_imposter_depth_256_256.png"
+      ]
+    },
+    "128@128": {
+      "dirs": 128,
+      "cols": 16,
+      "rows": 8,
+      "tile": 128,
+      "atlas_px": [
+        2048,
+        1024
+      ],
+      "upper_hemisphere_cells": 64,
+      "lower_hemisphere_cells": 64,
+      "bake_seconds": 2.92,
+      "rgba_bytes": 8388608,
+      "bc7_bytes": 2097152,
+      "depth16_bytes": 4194304,
+      "depth_bc4_bytes": 2097152,
+      "rgba_mb": 8.39,
+      "bc7_mb": 2.1,
+      "depth16_mb": 4.19,
+      "files": [
+        "captures/c7_imposter_atlas_128_128.png",
+        "captures/c7_imposter_depth_128_128.png"
+      ]
+    }
+  },
+  "files": [
+    "captures/c7_imposter_atlas_64_256.png",
+    "captures/c7_imposter_depth_64_256.png",
+    "captures/c7_imposter_atlas_128_256.png",
+    "captures/c7_imposter_depth_128_256.png",
+    "captures/c7_imposter_atlas_256_256.png",
+    "captures/c7_imposter_depth_256_256.png",
+    "captures/c7_imposter_atlas_128_128.png",
+    "captures/c7_imposter_depth_128_128.png",
+    "captures/c7_imposter_compare_128_256.png",
+    "captures/c7_imposter_blend_128_256.png",
+    "captures/c7_imposter_blend_256_256.png",
+    "captures/c7_imposter_dirs_compare_256.png",
+    "captures/c7_imposter_res_compare_256.png",
+    "captures/c7_imposter_parallax_128_256.png"
+  ],
+  "captures_dir": "viewer/captures",
+  "angles_compare": [
+    [
+      0,
+      18
+    ],
+    [
+      45,
+      18
+    ],
+    [
+      90,
+      18
+    ],
+    [
+      135,
+      18
+    ],
+    [
+      180,
+      18
+    ],
+    [
+      270,
+      18
+    ],
+    [
+      30,
+      65
+    ]
+  ],
+  "notes": "Gate A spike only; no runtime code. The baker mirrors tree_mesh() from viewer/src/trees.rs (species 0, tint 6, LOD0 source; LOD2 far card). Lighting is an illustrative sun+ambient shared by atlas, card and truth; Gate C must reconcile with the game lighting."
+}
